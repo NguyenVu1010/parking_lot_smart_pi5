@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ls -la /home/nguyen1/workspace/PLsm/modules/*.py)",
+      "Bash(python3 tests/test_db.py)",
+      "Bash(python3 tests/test_detection.py)",
+      "Bash(python3 tests/test_hardware.py)",
+      "Bash(python3 tests/test_plate.py)",
+      "Bash(python3 tests/test_pipeline.py)",
+      "Bash(python3:*)",
+      "Read(//proc/device-tree/**)",
+      "Bash(tesseract --version)",
+      "Bash(mount)",
+      "Read(//home/nguyen1/.ssh/**)",
+      "Bash(ssh:*)",
+      "Bash(curl:*)"
+    ]
+  }
+}

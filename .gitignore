@@ -1,0 +1,119 @@
+# =========================
+
+# Python
+
+# =========================
+
+**pycache**/
+*.py[cod]
+*$py.class
+
+# C extensions
+
+*.so
+
+# Distribution / packaging
+
+.Python
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# =========================
+
+# Virtual Environment
+
+# =========================
+
+venv/
+.env/
+.envrc
+.env.*
+
+# =========================
+
+# Logs
+
+# =========================
+
+logs/
+*.log
+
+# =========================
+
+# Runtime data
+
+# =========================
+
+data/*
+!data/.gitkeep
+
+database/*
+!database/schema.sql
+!database/.gitkeep
+
+# =========================
+
+# Cache
+
+# =========================
+
+.cache/
+.pytest_cache/
+.mypy_cache/
+
+# =========================
+
+# IDE
+
+# =========================
+
+.vscode/
+.idea/
+
+# =========================
+
+# OS files
+
+# =========================
+
+.DS_Store
+Thumbs.db
+
+# =========================
+
+# Testing artifacts
+
+# =========================
+
+coverage/
+htmlcov/
+.coverage
+
+# =========================
+
+# Temporary files
+
+# =========================
+
+*.tmp
+*.swp
+*~
+
+# =========================
+
+# Claude AI workspace
+
+# =========================
+
+#.claude/
+
+# =========================
+
+# Local config
+
+# =========================
+
+config/local.yaml
+config/*.local.yaml

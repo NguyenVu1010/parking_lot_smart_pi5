@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PLsm - Bai do xe thong minh</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<!-- Header -->
+<header>
+    <h1>PLsm - Bai do xe thong minh</h1>
+    <div class="header-controls">
+        <span id="mode-label" class="badge">--</span>
+        <button id="btn-mode" onclick="toggleMode()">Doi che do</button>
+    </div>
+</header>
+
+<!-- Status Cards -->
+<section class="status-bar">
+    <div class="card card-free">
+        <div class="card-value" id="free-count">--</div>
+        <div class="card-label">Cho trong</div>
+    </div>
+    <div class="card card-total">
+        <div class="card-value" id="total-count">--</div>
+        <div class="card-label">Tong cho</div>
+    </div>
+    <div class="card card-active">
+        <div class="card-value" id="active-count">--</div>
+        <div class="card-label">Xe trong bai</div>
+    </div>
+</section>
+
+<!-- Main Grid -->
+<div class="main-grid">
+
+    <!-- Camera Feeds -->
+    <section class="panel cameras">
+        <h2>Camera
+            <label class="toggle-detect">
+                <input type="checkbox" id="chk-detect" onchange="toggleDetect()">
+                Nhan dien bien so
+            </label>
+        </h2>
+        <div class="camera-grid">
+            <div class="camera-box">
+                <h3>Camera cong</h3>
+                <img id="cam-gate" src="/video/gate" alt="Gate camera"
+                     onerror="this.alt='Camera cong: khong kha dung'">
+            </div>
+            <div class="camera-box">
+                <h3>Camera toan canh</h3>
+                <img id="cam-overview" src="/video/overview" alt="Overview camera"
+                     onerror="this.alt='Camera toan canh: khong kha dung'">
+            </div>
+        </div>
+    </section>
+
+    <!-- Plate Detection -->
+    <section class="panel plates-section">
+        <h2>Nhan dien bien so
+            <button class="btn-scan" onclick="scanPlate()">Scan</button>
+            <label class="toggle-detect">
+                <input type="checkbox" id="chk-autoscan" onchange="toggleAutoScan()">
+                Tu dong (3s)
+            </label>
+        </h2>
+        <div class="plates-layout">
+            <!-- Scan Result -->
+            <div class="scan-result" id="scan-result">
+                <div class="scan-frame">
+                    <img id="scan-frame-img" alt="Chua scan">
+                </div>
+                <div class="scan-info">
+                    <div class="scan-plate-img">
+                        <img id="scan-plate-img" alt="">
+                    </div>
+                    <div id="scan-plate-text" class="scan-plate-text">--</div>
+                    <div id="scan-conf" class="scan-conf"></div>
+                </div>
+            </div>
+            <!-- Recent Plates List -->
+            <div class="recent-plates">
+                <h3>Bien so da doc</h3>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Thoi gian</th>
+                                <th>Bien so</th>
+                                <th>Conf</th>
+                            </tr>
+                        </thead>
+                        <tbody id="plates-body"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Parking Spots Grid -->
+    <section class="panel spots">
+        <h2>So do cho do</h2>
+        <div id="spots-grid" class="spots-grid"></div>
+    </section>
+
+    <!-- Barrier Control -->
+    <section class="panel barrier">
+        <h2>Dieu khien barrier</h2>
+        <div class="barrier-buttons">
+            <button class="btn-open" onclick="barrierOpen()">Mo barrier</button>
+            <button class="btn-close" onclick="barrierClose()">Dong barrier</button>
+        </div>
+    </section>
+
+    <!-- Parking Log -->
+    <section class="panel log">
+        <h2>Lich su vao/ra</h2>
+        <div class="table-wrap">
+            <table id="log-table">
+                <thead>
+                    <tr>
+                        <th>Thoi gian</th>
+                        <th>Bien so</th>
+                        <th>Hanh dong</th>
+                    </tr>
+                </thead>
+                <tbody id="log-body"></tbody>
+            </table>
+        </div>
+    </section>
+
+    <!-- Whitelist -->
+    <section class="panel whitelist">
+        <h2>Whitelist</h2>
+        <form id="add-form" onsubmit="addVehicle(event)">
+            <input type="text" id="input-plate" placeholder="Bien so" required>
+            <input type="text" id="input-owner" placeholder="Chu xe">
+            <button type="submit">Them</button>
+        </form>
+        <div class="table-wrap">
+            <table id="wl-table">
+                <thead>
+                    <tr>
+                        <th>Bien so</th>
+                        <th>Chu xe</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody id="wl-body"></tbody>
+            </table>
+        </div>
+    </section>
+
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

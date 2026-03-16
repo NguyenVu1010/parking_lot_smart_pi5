@@ -1,0 +1,23 @@
+# === Image Processing ===
+opencv-python-headless>=4.9.0
+numpy>=1.24.0
+
+# === OCR (Tesseract wrapper - engine cai qua apt) ===
+pytesseract>=0.3.10
+
+# === AI Inference (cho YOLOv8n plate detection ONNX) ===
+onnxruntime>=1.17.0
+
+# === Camera Pi 5 (libcamera backend) ===
+picamera2>=0.3.19
+
+# === Hardware GPIO ===
+gpiozero>=2.0
+RPi.GPIO>=0.7.1
+# LED 7-segment: 74HC595 dieu khien qua GPIO, khong can driver
+
+# === Web Dashboard ===
+flask>=3.0.0
+
+# === Config ===
+pyyaml>=6.0.1
