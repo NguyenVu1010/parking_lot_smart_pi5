@@ -10,18 +10,18 @@ cameras:
 
 servo:
   enabled: true
-  name: "gate"        # ten servo (BarrierServo nhan name + angle)
   pin: 18
   open_angle: 90
   close_angle: 0
-  hold_time: 5        # giu barrier mo (giay)
+  hold_time: 5       # giu barrier mo (giay)
 
-led_7_segment:
+display:
   enabled: true
-  clk_pin: 23         # TM1637 CLK
-  dio_pin: 24         # TM1637 DIO
-  brightness: 3       # 0..7
-  num_digits: 4       # so digit cua module
+  data_pin: 5      # 74HC595 DS (serial data)
+  clock_pin: 6     # 74HC595 SHCP (shift clock)
+  latch_pin: 13    # 74HC595 STCP (latch)
+  dig1_pin: 19     # Digit 1 select (hang chuc)
+  dig2_pin: 26     # Digit 2 select (hang don vi)
 
 parking:
   total_spots: 10
@@ -43,14 +43,14 @@ storage:
 
 web:
   enabled: true
-  host: "0.0.0.0"     # 0.0.0.0 = truy cap tu LAN
+  host: "0.0.0.0"       # 0.0.0.0 = truy cap tu LAN
   port: 5000
 
 # Debug mode: dung test images thay camera that
 debug:
-  enabled: false                          # true = dung anh test, false = camera that
-  test_images: "data/test_images/"        # thu muc chua anh test
-  fps: 2                                  # toc do chuyen anh (frames/giay)
+  enabled: false            # true = dung anh test, false = camera that
+  test_images: "data/test_images/"  # thu muc chua anh test
+  fps: 2                    # toc do chuyen anh (frames/giay)
 
 # Virtual lines cho direction detection (y coordinate tren frame)
 direction:

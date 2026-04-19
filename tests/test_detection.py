@@ -8,8 +8,8 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from modules.direction_detector import MOG2DirectionDetector as DirectionDetector
-from modules.parking_detector import EdgeParkingDetector as ParkingDetector
+from modules.direction_detector import DirectionDetector
+from modules.parking_detector import ParkingDetector
 
 
 def make_blank_frame(width=640, height=480):

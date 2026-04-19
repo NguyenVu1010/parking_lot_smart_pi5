@@ -11,13 +11,13 @@ import time
 import yaml
 
 from database.db_manager import DatabaseManager
-from modules.camera_manager import USBCamera, MockCamera
-from modules.direction_detector import MOG2DirectionDetector
-from modules.led_7_segment import TM1637Display
-from modules.parking_detector import EdgeParkingDetector, BaseParkingDetector
+from modules.camera_manager import CameraStream, MockCameraStream
+from modules.direction_detector import DirectionDetector
+from modules.display_controller import DisplayController
+from modules.parking_detector import ParkingDetector
 from modules.plate_recognition import create_recognizer
-from modules.servo_controller import BarrierServo
-from modules.web_ui import create_web_app
+from modules.servo_controller import ServoController
+from web import create_web_app
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -133,11 +133,10 @@ class ParkingPipeline:
             for spot in results:
                 self._db.update_spot(spot["id"], spot["is_occupied"])
 
-            free_count = BaseParkingDetector.count_free(results)
+            free_count = ParkingDetector.count_free(results)
             if free_count != last_free:
                 self._logger.info("Cho trong: %d/%d", free_count, len(results))
-                if self._display:
-                    self._display.show_number(free_count)
+                self._display.show_number(free_count)
                 last_free = free_count
 
             time.sleep(self._interval)
@@ -187,6 +186,7 @@ class ParkTerm:
 
         from logging.handlers import RotatingFileHandler
 
+        # Format: TIMESTAMP | LEVEL | THREAD | MODULE | message
         fmt = (
             "%(asctime)s.%(msecs)03d | %(levelname)-8s | %(threadName)-14s "
             "| %(name)-25s | %(message)s"
@@ -195,6 +195,7 @@ class ParkTerm:
 
         formatter = logging.Formatter(fmt, datefmt=datefmt)
 
+        # File handler: rotate 2MB, giu 5 file backup
         file_handler = RotatingFileHandler(
             log_file, maxBytes=2 * 1024 * 1024, backupCount=5,
             encoding="utf-8",
@@ -202,6 +203,7 @@ class ParkTerm:
         file_handler.setFormatter(formatter)
         file_handler.setLevel(logging.DEBUG)
 
+        # Console handler: chi INFO tro len
         console_handler = logging.StreamHandler(sys.stdout)
         console_handler.setFormatter(formatter)
         console_handler.setLevel(logging.INFO)
@@ -223,7 +225,7 @@ class ParkTerm:
         self._db.init_db()
         self._db.init_spots(self._parking_map["spots"])
 
-        # Cameras
+        # Cameras (real or mock)
         debug_cfg = cfg.get("debug", {})
         use_mock = debug_cfg.get("enabled", False)
 
@@ -234,32 +236,31 @@ class ParkTerm:
             test_dir = os.path.join(BASE_DIR, debug_cfg.get("test_images", "data/test_images/"))
             mock_fps = debug_cfg.get("fps", 2)
             self._logger.info("DEBUG MODE: dung test images tu %s", test_dir)
-            self._cam_gate = MockCamera(
+            self._cam_gate = MockCameraStream(
                 test_dir, tuple(gate_cfg["resolution"]), fps=mock_fps
             )
             if overview_cfg.get("enabled", True):
-                self._cam_overview = MockCamera(
+                self._cam_overview = MockCameraStream(
                     test_dir, tuple(overview_cfg["resolution"]), fps=mock_fps
                 )
         else:
             if gate_cfg.get("enabled", True):
-                self._cam_gate = USBCamera(
+                self._cam_gate = CameraStream(
                     gate_cfg["device_id"], tuple(gate_cfg["resolution"])
                 )
             else:
                 self._logger.warning("Camera gate: DISABLED trong config")
 
             if overview_cfg.get("enabled", True):
-                self._cam_overview = USBCamera(
+                self._cam_overview = CameraStream(
                     overview_cfg["device_id"], tuple(overview_cfg["resolution"])
                 )
             else:
                 self._logger.warning("Camera overview: DISABLED trong config")
 
-        # Servo (BarrierServo - API ten + goc)
+        # Servo
         if cfg["servo"].get("enabled", True):
-            self._servo = BarrierServo(
-                name=cfg["servo"].get("name", "gate"),
+            self._servo = ServoController(
                 pin=cfg["servo"]["pin"],
                 open_angle=cfg["servo"]["open_angle"],
                 close_angle=cfg["servo"]["close_angle"],
@@ -268,17 +269,18 @@ class ParkTerm:
         else:
             self._logger.warning("Servo: DISABLED trong config")
 
-        # LED 7-segment (TM1637)
-        led_cfg = cfg.get("led_7_segment", {})
-        if led_cfg.get("enabled", True):
-            self._display = TM1637Display(
-                clk_pin=led_cfg["clk_pin"],
-                dio_pin=led_cfg["dio_pin"],
-                brightness=led_cfg.get("brightness", 3),
-                num_digits=led_cfg.get("num_digits", 4),
+        # Display
+        disp_cfg = cfg["display"]
+        if disp_cfg.get("enabled", True):
+            self._display = DisplayController(
+                data_pin=disp_cfg["data_pin"],
+                clock_pin=disp_cfg["clock_pin"],
+                latch_pin=disp_cfg["latch_pin"],
+                dig1_pin=disp_cfg["dig1_pin"],
+                dig2_pin=disp_cfg["dig2_pin"],
             )
         else:
-            self._logger.warning("LED 7-segment: DISABLED trong config")
+            self._logger.warning("Display: DISABLED trong config")
 
         # Plate recognizer (dung chung cho gate pipeline + web scan)
         rec_cfg = cfg.get("recognition", {})
@@ -291,7 +293,7 @@ class ParkTerm:
         # Gate pipeline (can cam_gate + servo)
         if self._cam_gate:
             dir_cfg = cfg["direction"]
-            direction_detector = MOG2DirectionDetector(
+            direction_detector = DirectionDetector(
                 line_a_y=dir_cfg["line_a_y"],
                 line_b_y=dir_cfg["line_b_y"],
                 min_contour_area=dir_cfg["min_contour_area"],
@@ -310,7 +312,7 @@ class ParkTerm:
         # Parking pipeline (can cam_overview)
         if self._cam_overview:
             det_cfg = cfg["detection"]
-            parking_detector = EdgeParkingDetector(
+            parking_detector = ParkingDetector(
                 spots_config=self._parking_map["spots"],
                 threshold=det_cfg["spot_occupied_threshold"],
             )
@@ -359,7 +361,7 @@ class ParkTerm:
             self._display.cleanup()
 
     def run(self):
-        """Khoi dong he thong, chay pipelines, doi tin hieu tat."""
+        """Khoi dong he thong, chay 2 pipeline, doi tin hieu tat."""
         self._logger.info("=" * 60)
         self._logger.info(">>> KHOI DONG - PLsm - He thong bai do xe thong minh")
         self._logger.info("=" * 60)
@@ -369,11 +371,13 @@ class ParkTerm:
 
         self._init_components()
 
+        # Hien thi so cho trong ban dau
         free = self._db.get_free_spots_count()
         if self._display:
             self._display.show_number(free)
         self._logger.info("So cho trong ban dau: %d", free)
 
+        # Khoi dong pipeline threads (chi nhung pipeline duoc bat)
         threads = []
         if self._gate_pipeline:
             threads.append(threading.Thread(
@@ -388,6 +392,7 @@ class ParkTerm:
                 daemon=True,
             ))
 
+        # Web dashboard thread
         if self._web_app:
             threads.append(threading.Thread(
                 target=lambda: self._web_app.run(

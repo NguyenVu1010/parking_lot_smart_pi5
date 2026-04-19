@@ -3,6 +3,8 @@
     "allow": [
       "Bash(command:*)",
       "Read(file_path:*)",
+      "Write(file_path:*)",
+      "Edit(file_path:*)",
       "Glob",
       "Grep",
       "Agent",

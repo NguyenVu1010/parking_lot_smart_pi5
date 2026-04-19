@@ -8,8 +8,8 @@ Thu muc nay chua cau hinh toan bo he thong PLsm.
 ### config.yaml
 Cau hinh chinh cua he thong, bao gom:
 - `cameras`: device_id, resolution, enabled cho 2 camera (gate + overview)
-- `servo`: enabled, name, GPIO pin, goc mo/dong, thoi gian giu barrier (BarrierServo)
-- `led_7_segment`: enabled, clk_pin, dio_pin, brightness (0..7), num_digits (TM1637)
+- `servo`: enabled, GPIO pin, goc mo/dong, thoi gian giu barrier
+- `display`: enabled, 5 GPIO pin cho 74HC595 + digit select
 - `parking`: tong so cho, che do hoat dong (all/whitelist)
 - `detection`: nguong phat hien chuyen dong, nguong cho do, chu ky kiem tra
 - `recognition`: backend (tesseract/onnx), duong dan model ONNX
@@ -28,8 +28,8 @@ Toa do ROI (Region of Interest) cua 10 cho do xe:
 Tat ca component co the bat/tat doc lap:
 - `cameras.gate.enabled`: camera cong
 - `cameras.overview.enabled`: camera toan canh
-- `servo.enabled`: servo barrier (BarrierServo)
-- `led_7_segment.enabled`: LED 7 doan TM1637
+- `servo.enabled`: servo barrier
+- `display.enabled`: LED 7 doan
 - `web.enabled`: web dashboard
 - `debug.enabled`: debug mode (anh test thay camera)
 

@@ -14,17 +14,15 @@ Chay toan bo: `bash run_tests.sh` hoac tung file: `python3 tests/test_db.py`
 - `test_thread_safety`: doc/ghi CSV tu nhieu thread dong thoi
 
 ### test_detection.py (7 tests)
-- Direction Detector (4 tests): detect IN, OUT, no motion, reset (`MOG2DirectionDetector`)
-- Parking Detector (3 tests): all free, some occupied, count free (`EdgeParkingDetector`)
+- Direction Detector (4 tests): detect IN, OUT, no motion, reset
+- Parking Detector (3 tests): all free, some occupied, count free
 - Dung frame gia (numpy array) de test logic, khong can camera
 
-### test_hardware.py (6 tests)
-- `test_servo_init`: khoi tao BarrierServo (stub mode khi khong co GPIO/pin factory)
+### test_hardware.py (4 tests)
+- `test_servo_init`: khoi tao ServoController (stub mode khi khong co GPIO)
 - `test_servo_open_close`: open/close barrier khong crash
-- `test_servo_set_angle_generic`: PWMServoController nhan name + set_angle generic
-- `test_servo_base_validates_name`: BaseServoController reject name rong/None
-- `test_display_init`: khoi tao TM1637Display
-- `test_display_show_number`: hien so 0-99, edge cases (-1, 100, None)
+- `test_display_init`: khoi tao DisplayController 74HC595
+- `test_display_show_number`: hien so 0-99, edge cases (-1, 100)
 
 ### test_plate.py (6 tests)
 - `test_contour_detector_finds_plate`: phat hien bien so tren anh gia
@@ -39,19 +37,10 @@ Chay toan bo: `bash run_tests.sh` hoac tung file: `python3 tests/test_db.py`
 - Parking Pipeline (1 test): detect spots va cap nhat display
 - Integration (3 tests): direction->gate flow, full in/out cycle, concurrent pipelines
 
-### test_led_tm1637.py (18 tests)
-- Pure helpers: `_coerce_int`, `_encode_number`, `_segment_for_char`
-- Init validation: pin reuse/range/type, num_digits, bit_delay, retry_count, brightness clamp
-- Method robustness: no raise tren bad input (None, NaN, Inf, str, list...)
-- Cleanup idempotent + context manager + exception in context
-- Concurrency: nhieu thread cung goi show_number; cleanup khi worker dang chay
-- Dual controller: pin reuse rejection, basic ops, context manager
-- Fault injection: simulated bus error -> retry, auto-degrade, recovery resets counter
-
 ## Quy tac test
 - Moi test file chay doc lap: `python3 tests/test_xxx.py`
 - KHONG can phan cung that - tat ca module co stub/fallback mode
 - Dung `sys.path.insert` de import tu thu muc goc
 - In `[PASS]` hoac `[SKIP]` cho moi test
 - Ket thuc bang `=== All xxx tests passed ===`
-- Test tren Pi 5: tat ca 50+ tests phai PASS (tru SKIP khi thieu dependency)
+- Test tren Pi 5: tat ca 23+ tests phai PASS (tru SKIP khi thieu dependency)
