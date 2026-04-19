@@ -9,28 +9,32 @@ echo "  PLsm - Test Suite"
 echo "============================================"
 
 echo ""
-echo "--- [1/6] Database Tests ---"
+echo "--- [1/7] Database Tests ---"
 python3 tests/test_db.py
 
 echo ""
-echo "--- [2/6] Detection Tests ---"
+echo "--- [2/7] Detection Tests ---"
 python3 tests/test_detection.py
 
 echo ""
-echo "--- [3/6] Hardware Tests (stub) ---"
+echo "--- [3/7] Hardware Tests (stub) ---"
 python3 tests/test_hardware.py
 
 echo ""
-echo "--- [4/6] Plate Recognition Tests ---"
+echo "--- [4/7] Plate Recognition Tests ---"
 python3 tests/test_plate.py
 
 echo ""
-echo "--- [5/6] Pipeline Tests ---"
+echo "--- [5/7] Pipeline Tests ---"
 python3 tests/test_pipeline.py
 
 echo ""
-echo "--- [6/6] LED 7-segment (TM1637) Tests ---"
+echo "--- [6/7] LED 7-segment (TM1637) Tests ---"
 python3 tests/test_led_tm1637.py
+
+echo ""
+echo "--- [7/7] Servo Controller Robustness Tests ---"
+python3 tests/test_servo.py
 
 echo ""
 echo "============================================"
