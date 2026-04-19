@@ -11,13 +11,13 @@ import threading
 import time
 
 import cv2
-import numpy as np
 from flask import (Flask, Response, jsonify, render_template, request,
                    send_from_directory)
 
 logger = logging.getLogger(__name__)
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# BASE_DIR = repo root (3 levels up: web_ui/server.py -> web_ui -> modules -> root)
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PLATES_DIR = os.path.join(BASE_DIR, "data", "plates")
 
 # Shared recent plate detections (thread-safe)
@@ -53,9 +53,9 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
 
     Args:
         db: DatabaseManager instance.
-        cam_gate: CameraStream for gate camera (or None).
-        cam_overview: CameraStream for overview camera (or None).
-        servo: ServoController instance (or None).
+        cam_gate: BaseCamera for gate camera (or None).
+        cam_overview: BaseCamera for overview camera (or None).
+        servo: BarrierServo instance (or None).
         config: Full config dict from config.yaml.
         gate_pipeline: GatePipeline instance for runtime mode switching.
         recognizer: BasePlateRecognizer instance for plate scanning.
@@ -70,7 +70,6 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
     )
     app.config["JSON_AS_ASCII"] = False
 
-    # Cache for annotated feed: bbox from last detection
     _detect_cache = {"bbox": None, "last_scan": 0}
 
     # ----- Dashboard -----
@@ -185,7 +184,6 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
 
     @app.route("/api/plate/scan", methods=["POST"])
     def api_plate_scan():
-        """Chup frame hien tai, chay OCR, tra ve ket qua."""
         if cam_gate is None:
             return jsonify({"success": False, "error": "Camera gate disabled"}), 503
         if recognizer is None:
@@ -195,7 +193,6 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
         if frame is None:
             return jsonify({"success": False, "error": "Khong co frame"}), 503
 
-        # Detect plate with bounding box
         from modules.plate_recognition import ContourPlateDetector
         detector = ContourPlateDetector()
         detect_result = detector.detect_with_bbox(frame)
@@ -207,10 +204,8 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
 
         if detect_result:
             plate_img, (x, y, w, h) = detect_result
-            # Draw bbox on annotated frame
             cv2.rectangle(annotated, (x, y), (x + w, y + h), (0, 255, 0), 3)
 
-            # Run OCR
             ocr_result = recognizer._read_plate(plate_img)
             if ocr_result:
                 plate_number, confidence = ocr_result
@@ -220,7 +215,6 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
                 add_recent_plate(plate_number, confidence)
                 logger.info("Web scan: %s (%.2f)", plate_number, confidence)
 
-            # Encode cropped plate as base64
             _, buf = cv2.imencode(".jpg", plate_img)
             plate_b64 = base64.b64encode(buf).decode("ascii")
 
@@ -228,7 +222,6 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
         else:
             _detect_cache["bbox"] = None
 
-        # Encode annotated frame as base64
         _, buf = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, 80])
         frame_b64 = base64.b64encode(buf).decode("ascii")
 
@@ -249,24 +242,20 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
     # ----- MJPEG Camera Streams -----
 
     def _mjpeg_gen(camera):
-        """Generator: encode frames as MJPEG stream."""
         while True:
             frame = camera.read()
             if frame is None:
                 time.sleep(0.1)
                 continue
-            ret, jpeg = cv2.imencode(
-                ".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 70]
-            )
+            ret, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
             if not ret:
                 continue
             yield (b"--frame\r\n"
                    b"Content-Type: image/jpeg\r\n\r\n"
                    + jpeg.tobytes() + b"\r\n")
-            time.sleep(0.05)  # ~20 FPS
+            time.sleep(0.05)
 
     def _mjpeg_detect_gen(camera):
-        """MJPEG stream voi plate detection overlay."""
         from modules.plate_recognition import ContourPlateDetector
         detector = ContourPlateDetector()
         bbox = None
@@ -279,22 +268,18 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
                 continue
 
             now = time.time()
-            # Chay detection moi 0.5 giay
             if now - last_detect > 0.5:
                 result = detector.detect_with_bbox(frame)
                 bbox = result[1] if result else None
                 last_detect = now
 
-            # Ve bbox neu co
             if bbox:
                 x, y, w, h = bbox
                 cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 255, 0), 3)
                 cv2.putText(frame, "PLATE", (x, y - 10),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
 
-            ret, jpeg = cv2.imencode(
-                ".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 70]
-            )
+            ret, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
             if not ret:
                 continue
             yield (b"--frame\r\n"
@@ -313,7 +298,6 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
 
     @app.route("/video/gate/detect")
     def video_gate_detect():
-        """Camera gate voi khung nhan dien bien so."""
         if cam_gate is None:
             return "Camera gate disabled", 503
         return Response(

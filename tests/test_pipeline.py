@@ -19,8 +19,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import database.db_manager as db_module
 from database.db_manager import DatabaseManager
-from modules.direction_detector import DirectionDetector
-from modules.parking_detector import ParkingDetector
+from modules.direction_detector import MOG2DirectionDetector as DirectionDetector
+from modules.parking_detector import EdgeParkingDetector as ParkingDetector
 
 
 # ===== Mock classes =====
