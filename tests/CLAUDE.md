@@ -23,7 +23,7 @@ Chay toan bo: `bash run_tests.sh` hoac tung file: `python3 tests/test_db.py`
 - `test_servo_open_close`: open/close barrier khong crash
 - `test_servo_set_angle_generic`: PWMServoController nhan name + set_angle generic
 - `test_servo_base_validates_name`: BaseServoController reject name rong/None
-- `test_display_init`: khoi tao TM1637Display
+- `test_display_init`: khoi tao HC595Display
 - `test_display_show_number`: hien so 0-99, edge cases (-1, 100, None)
 
 ### test_plate.py (6 tests)
@@ -39,14 +39,23 @@ Chay toan bo: `bash run_tests.sh` hoac tung file: `python3 tests/test_db.py`
 - Parking Pipeline (1 test): detect spots va cap nhat display
 - Integration (3 tests): direction->gate flow, full in/out cycle, concurrent pipelines
 
-### test_led_tm1637.py (18 tests)
-- Pure helpers: `_coerce_int`, `_encode_number`, `_segment_for_char`
-- Init validation: pin reuse/range/type, num_digits, bit_delay, retry_count, brightness clamp
-- Method robustness: no raise tren bad input (None, NaN, Inf, str, list...)
-- Cleanup idempotent + context manager + exception in context
-- Concurrency: nhieu thread cung goi show_number; cleanup khi worker dang chay
-- Dual controller: pin reuse rejection, basic ops, context manager
-- Fault injection: simulated bus error -> retry, auto-degrade, recovery resets counter
+### test_led_hc595.py (17 tests)
+- Init validation: pin type/range/duplicate, num_digits [1, 16], retry counts
+- Variable digit count (1..16)
+- Method robustness: show_number/show_hex/show_text no raise on bad input
+- Stub mode buffer update
+- Cleanup idempotent, context manager (normal + exception)
+- Concurrent writes tu 8 thread
+- Protocol (FakeChain mo phong dung 74HC595 chain):
+  - Shift MSB first, 4-digit chain: chip[0] nearest Pi = leftmost digit
+  - reverse_order=True: flip byte order
+  - common_anode: segment byte bi invert truoc khi shift
+  - Moi show_number trigger load pulse (QR update)
+  - 2-digit chain don gian
+  - cleanup() shift blank + load tat LED truoc khi close GPIO
+- Auto-degrade sau N lan ghi fail lien tiep
+- Recovery resets fail counter
+- Pin-in-use exception handled gracefully
 
 ### test_servo.py (29 tests)
 - Pure helper `_coerce_float`

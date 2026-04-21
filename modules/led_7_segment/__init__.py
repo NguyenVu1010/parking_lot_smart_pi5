@@ -1,10 +1,10 @@
-"""LED 7-segment display module - TM1637 backend.
+"""LED 7-segment display module - 74HC595 backend.
 
-Dau vao: so nguyen. Dau ra: dieu khien module LED 7-segment qua giao tiep 2-wire.
+Dau vao: so nguyen. Dau ra: dieu khien module LED 7-segment qua IC 74HC595
+shift register + software multiplex.
 """
 
 from modules.led_7_segment.base import BaseLEDDisplay
-from modules.led_7_segment.tm1637_display import TM1637Display
-from modules.led_7_segment.dual_controller import DualTM1637Controller
+from modules.led_7_segment.hc595_display import HC595Display
 
-__all__ = ["BaseLEDDisplay", "TM1637Display", "DualTM1637Controller"]
+__all__ = ["BaseLEDDisplay", "HC595Display"]

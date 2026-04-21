@@ -29,8 +29,8 @@ echo "--- [5/7] Pipeline Tests ---"
 python3 tests/test_pipeline.py
 
 echo ""
-echo "--- [6/7] LED 7-segment (TM1637) Tests ---"
-python3 tests/test_led_tm1637.py
+echo "--- [6/7] LED 7-segment (74HC595) Tests ---"
+python3 tests/test_led_hc595.py
 
 echo ""
 echo "--- [7/7] Servo Controller Robustness Tests ---"

@@ -18,10 +18,12 @@ servo:
 
 led_7_segment:
   enabled: true
-  clk_pin: 23         # TM1637 CLK
-  dio_pin: 24         # TM1637 DIO
-  brightness: 3       # 0..7
-  num_digits: 4       # so digit cua module
+  data_pin: 5         # DATA cua module dau chuoi
+  clock_pin: 6        # CLK (shared qua ca chuoi daisy-chain)
+  load_pin: 13        # LOAD / latch (shared qua ca chuoi)
+  num_digits: 4       # tong so digit tren ca chuoi (vd 2 module x 2 = 4)
+  common_anode: false # true neu LED bi dao (thu khi hien thi sai)
+  reverse_order: false # true neu thu tu hien bi dao trai-phai
 
 parking:
   total_spots: 10

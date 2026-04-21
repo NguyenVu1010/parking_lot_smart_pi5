@@ -3,8 +3,10 @@
 from modules.camera_manager import BaseCamera, USBCamera, MockCamera
 from modules.direction_detector import BaseDirectionDetector, MOG2DirectionDetector
 from modules.parking_detector import BaseParkingDetector, EdgeParkingDetector
-from modules.servo_controller import BaseServoController, PWMServoController, BarrierServo
-from modules.led_7_segment import BaseLEDDisplay, TM1637Display, DualTM1637Controller
+from modules.servo_controller import (
+    BaseServoController, PWMServoController, BarrierServo, MultiServoController,
+)
+from modules.led_7_segment import BaseLEDDisplay, HC595Display
 from modules.plate_recognition import (
     BasePlateRecognizer, ContourPlateDetector,
     TesseractRecognizer, ONNXRecognizer, create_recognizer,
@@ -16,7 +18,8 @@ __all__ = [
     "BaseDirectionDetector", "MOG2DirectionDetector",
     "BaseParkingDetector", "EdgeParkingDetector",
     "BaseServoController", "PWMServoController", "BarrierServo",
-    "BaseLEDDisplay", "TM1637Display", "DualTM1637Controller",
+    "MultiServoController",
+    "BaseLEDDisplay", "HC595Display",
     "BasePlateRecognizer", "ContourPlateDetector",
     "TesseractRecognizer", "ONNXRecognizer", "create_recognizer",
     "create_web_app",

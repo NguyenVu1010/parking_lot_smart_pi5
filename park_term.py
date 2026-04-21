@@ -13,7 +13,7 @@ import yaml
 from database.db_manager import DatabaseManager
 from modules.camera_manager import USBCamera, MockCamera
 from modules.direction_detector import MOG2DirectionDetector
-from modules.led_7_segment import TM1637Display
+from modules.led_7_segment import HC595Display
 from modules.parking_detector import EdgeParkingDetector, BaseParkingDetector
 from modules.plate_recognition import create_recognizer
 from modules.servo_controller import BarrierServo
@@ -268,14 +268,16 @@ class ParkTerm:
         else:
             self._logger.warning("Servo: DISABLED trong config")
 
-        # LED 7-segment (TM1637)
+        # LED 7-segment (74HC595 daisy-chain)
         led_cfg = cfg.get("led_7_segment", {})
         if led_cfg.get("enabled", True):
-            self._display = TM1637Display(
-                clk_pin=led_cfg["clk_pin"],
-                dio_pin=led_cfg["dio_pin"],
-                brightness=led_cfg.get("brightness", 3),
+            self._display = HC595Display(
+                data_pin=led_cfg.get("data_pin", 5),
+                clock_pin=led_cfg.get("clock_pin", 6),
+                load_pin=led_cfg.get("load_pin", 13),
                 num_digits=led_cfg.get("num_digits", 4),
+                common_anode=led_cfg.get("common_anode", False),
+                reverse_order=led_cfg.get("reverse_order", False),
             )
         else:
             self._logger.warning("LED 7-segment: DISABLED trong config")
