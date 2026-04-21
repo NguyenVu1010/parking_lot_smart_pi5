@@ -79,7 +79,8 @@ class HC595Display(BaseLEDDisplay):
     num_digits : int
         Tong so digit tren toan chuoi. Vi du: 1 module x 2 digit = 2.
     common_anode : bool
-        True neu LED common anode (invert segment byte). Default False (CC).
+        True neu LED common anode (invert segment byte). Default True vi module
+        UHMXE-595-2 va pho bien nhat la CA. Dat False khi dung module CC.
     reverse_order : bool
         True neu hien thi bi dao thu tu trai-phai sau khi dau noi.
         Default False (natural: digit 0 la left-most).
@@ -100,7 +101,7 @@ class HC595Display(BaseLEDDisplay):
         clock_pin: int = 6,
         load_pin: int = 13,
         num_digits: int = 2,
-        common_anode: bool = False,
+        common_anode: bool = True,
         reverse_order: bool = False,
         retry_count: int = 2,
         max_consecutive_failures: int = DEFAULT_MAX_CONSECUTIVE_FAILURES,

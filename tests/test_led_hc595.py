@@ -247,7 +247,8 @@ def test_concurrent_writes():
 def test_protocol_shift_msb_first_4digit_chain():
     chain, pins, restore = _install_fake_gpio(n_chips=4)
     try:
-        d = HC595Display(data_pin=5, clock_pin=6, load_pin=13, num_digits=4)
+        d = HC595Display(data_pin=5, clock_pin=6, load_pin=13,
+                         num_digits=4, common_anode=False)
         _attach_chain(chain, pins, 5, 6, 13)
         d.show_number(1234)
         assert chain.qr[0] == SEGMENTS_DIGIT[1]
@@ -263,7 +264,7 @@ def test_protocol_shift_msb_first_4digit_chain():
 def test_protocol_reverse_order():
     chain, pins, restore = _install_fake_gpio(n_chips=4)
     try:
-        d = HC595Display(num_digits=4, reverse_order=True)
+        d = HC595Display(num_digits=4, common_anode=False, reverse_order=True)
         _attach_chain(chain, pins, d.data_pin, d.clock_pin, d.load_pin)
         d.show_number(1234)
         assert chain.qr[0] == SEGMENTS_DIGIT[4]
@@ -293,7 +294,7 @@ def test_protocol_common_anode_inverts_segments():
 def test_protocol_2_digit_simple_case():
     chain, pins, restore = _install_fake_gpio(n_chips=2)
     try:
-        d = HC595Display(num_digits=2)
+        d = HC595Display(num_digits=2, common_anode=False)
         _attach_chain(chain, pins, d.data_pin, d.clock_pin, d.load_pin)
         d.show_number(42)
         assert chain.qr[0] == SEGMENTS_DIGIT[4]
@@ -307,7 +308,7 @@ def test_protocol_2_digit_simple_case():
 def test_protocol_cleanup_blanks_display():
     chain, pins, restore = _install_fake_gpio(n_chips=4)
     try:
-        d = HC595Display(num_digits=4)
+        d = HC595Display(num_digits=4, common_anode=False)
         _attach_chain(chain, pins, d.data_pin, d.clock_pin, d.load_pin)
         d.show_number(8888)
         assert all(q != 0 for q in chain.qr)
