@@ -12,7 +12,7 @@ Doc `logs/app.log` de theo doi hoat dong he thong dang chay tren Pi.
 He thong bai do xe thong minh chay tren Raspberry Pi 5 voi:
 - 2 USB camera (1 camera cong vao/ra, 1 camera toan canh) - co the bat/tat tung camera
 - Servo motor PWM dieu khien barrier (BarrierServo - API: ten + goc)
-- LED 7 doan qua IC TM1637 (giao tiep 2-wire) hien thi so cho trong
+- LED 7 doan qua chuoi 74HC595 daisy-chain (static, 3 GPIO: DATA/CLK/LOAD), common anode
 - Nhan dien bien so xe bang OpenCV + Tesseract OCR (ho tro bien 1 dong va 2 dong)
 - Phat hien cho trong/da do bang xu ly anh (edge detection trong ROI)
 - Luu tru CSV tren the nho SD (khong dung SQLite)
@@ -41,7 +41,7 @@ PLsm/
 │   ├── direction_detector/      # BaseDirectionDetector + MOG2DirectionDetector
 │   ├── parking_detector/        # BaseParkingDetector + EdgeParkingDetector
 │   ├── servo_controller/        # BaseServoController + PWMServoController + BarrierServo
-│   ├── led_7_segment/           # BaseLEDDisplay + TM1637Display + DualTM1637Controller
+│   ├── led_7_segment/           # BaseLEDDisplay + HC595Display (74HC595 daisy-chain)
 │   ├── plate_recognition/       # BasePlateRecognizer + Contour + Tesseract + ONNX
 │   └── web_ui/                  # Flask dashboard (server.py + templates/ + static/)
 ├── database/
@@ -63,7 +63,7 @@ PLsm/
 │   ├── test_hardware.py         # Test servo + display (6 tests)
 │   ├── test_plate.py            # Test plate recognition (6 tests)
 │   ├── test_pipeline.py         # Test pipeline integration (9 tests)
-│   └── test_led_tm1637.py       # Test TM1637 robustness (18 tests)
+│   └── test_led_hc595.py        # Test 74HC595 robustness + protocol (16 tests)
 ├── logs/
 │   └── app.log                  # RotatingFileHandler (2MB x 5 backup)
 ├── requirements.txt
@@ -105,7 +105,7 @@ Dem so cho trong/da do (Canny edge density trong ROI)
     |
 Cap nhat parking_spots.csv
     |
-TM1637Display.show_number(free) hien so cho trong
+HC595Display.show_number(free) hien so cho trong (74HC595 daisy-chain)
 ```
 
 ### Thread 3: WebThread (Flask Dashboard)
@@ -156,23 +156,28 @@ KHONG dung SQLite. Tat ca du lieu luu bang CSV tren the nho SD.
 | Thiet bi | GPIO Pin | Ghi chu |
 |----------|----------|---------|
 | Servo PWM | GPIO 18 | Hardware PWM0 (BarrierServo) |
-| TM1637 CLK | GPIO 23 | Serial clock (LED 7-seg) |
-| TM1637 DIO | GPIO 24 | Serial data IO (LED 7-seg) |
+| 74HC595 DATA | GPIO 5 | Serial data vao chuoi daisy |
+| 74HC595 CLK | GPIO 6 | Shift clock (shared qua ca chuoi) |
+| 74HC595 LOAD | GPIO 13 | Storage clock / latch (shared) |
 
-## So do dau noi TM1637 + 4-digit 7-segment LED
+## So do dau noi 74HC595 daisy-chain
+
+Moi module 5 chan (VCC/GND/DATA/CLK/LOAD). Module 1 DATA noi Pi; module 2
+DATA noi Q7' cua module 1. CLK va LOAD shared.
 
 ```
-Raspberry Pi 5              TM1637 module
---------------              -------------
-3.3V ──────────────────── VCC
-GND  ──────────────────── GND
-GPIO 23 (CLK) ──────────── CLK
-GPIO 24 (DIO) ──────────── DIO
+Pi GPIO           Module 1 (gan Pi)         Module 2 (xa Pi)
+-------           -----------------         ----------------
+GPIO 5  (DATA) ─> DATA     Q7' (out) ─────> DATA     Q7' (ko noi)
+GPIO 6  (CLK)  ─> CLK      CLK       ─────> CLK
+GPIO 13 (LOAD) ─> LOAD     LOAD      ─────> LOAD
+5V             ─> VCC                ─────> VCC
+GND            ─> GND                ─────> GND
 ```
 
-TM1637 la driver IC tich hop tren module LED 7-segment - khong can dau day rieng cho
-tung segment, chi 2 dau tin hieu (CLK + DIO). Bit-bang qua `gpiozero.DigitalOutputDevice`,
-LSB first, KHONG doc ACK (mot so module khong pull dung muc logic).
+Bit-bang MSB first qua `gpiozero.DigitalOutputDevice`. **Static display** -
+moi `show_number` shift `num_digits` byte + pulse LOAD, KHONG multiplex.
+Module UHMXE-595-2 la **common anode** -> `common_anode: true` trong config.
 
 ## Config (config/config.yaml)
 
@@ -181,7 +186,7 @@ LSB first, KHONG doc ACK (mot so module khong pull dung muc logic).
 | `cameras.gate` | enabled, device_id, resolution | Camera cong (bat/tat) |
 | `cameras.overview` | enabled, device_id, resolution | Camera toan canh (bat/tat) |
 | `servo` | enabled, name, pin, open_angle, close_angle, hold_time | BarrierServo |
-| `led_7_segment` | enabled, clk_pin, dio_pin, brightness, num_digits | TM1637 LED |
+| `led_7_segment` | enabled, data_pin, clock_pin, load_pin, num_digits, common_anode, reverse_order | 74HC595 daisy-chain LED |
 | `parking` | total_spots, mode | So cho + che do (all/whitelist) |
 | `detection` | motion_threshold, spot_occupied_threshold, check_interval | Nguong phat hien |
 | `recognition` | backend, detect_model, ocr_model | OCR config (tesseract/onnx) |
@@ -224,7 +229,7 @@ class RTSPCamera(BaseCamera): ...
 ## Quy uoc dat ten
 
 - File: snake_case (vd: `camera_manager.py`, `pwm_servo.py`)
-- Class: PascalCase (vd: `USBCamera`, `BarrierServo`, `TM1637Display`)
+- Class: PascalCase (vd: `USBCamera`, `BarrierServo`, `HC595Display`)
 - Function/method: snake_case (vd: `read()`, `open_barrier()`, `set_angle()`)
 - Hang so: UPPER_SNAKE_CASE (vd: `MOTION_THRESHOLD`, `MAX_PIN`)
 - CSV columns: snake_case
@@ -239,7 +244,7 @@ class RTSPCamera(BaseCamera): ...
 | OCR Python | pytesseract | pip |
 | AI Inference | ONNX Runtime (optional) | pip |
 | GPIO | gpiozero (co san tren Pi OS) | apt |
-| LED Display | TM1637 + gpiozero (bit-bang 2-wire) | GPIO truc tiep, khong can driver |
+| LED Display | 74HC595 daisy-chain + gpiozero (bit-bang MSB, static) | GPIO truc tiep |
 | Web Dashboard | Flask | pip |
 | Config | PyYAML | apt + pip |
 | Data | CSV (built-in) | - |

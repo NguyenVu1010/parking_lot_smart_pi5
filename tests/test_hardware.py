@@ -77,19 +77,19 @@ def test_servo_base_validates_name():
 
 
 def test_display_init():
-    """TM1637Display khoi tao thanh cong (stub mode)."""
-    from modules.led_7_segment import TM1637Display
+    """HC595Display khoi tao thanh cong (stub mode)."""
+    from modules.led_7_segment import HC595Display
 
-    display = TM1637Display(clk_pin=23, dio_pin=24)
+    display = HC595Display(num_digits=2, common_anode=True)
     display.cleanup()
     print("[PASS] test_display_init")
 
 
 def test_display_show_number():
     """show_number khong crash voi cac gia tri bien."""
-    from modules.led_7_segment import TM1637Display
+    from modules.led_7_segment import HC595Display
 
-    display = TM1637Display(clk_pin=23, dio_pin=24)
+    display = HC595Display(num_digits=2, common_anode=True)
 
     for n in (0, 5, 10, 99, -1, 100, 9999, -1000, None):
         result = display.show_number(n)

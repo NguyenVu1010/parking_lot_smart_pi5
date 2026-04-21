@@ -14,7 +14,7 @@ modules/
 ├── direction_detector/        # phat hien huong xe (IN/OUT)
 ├── parking_detector/          # phat hien cho do trong/da do
 ├── servo_controller/          # dieu khien servo (API: name + angle)
-├── led_7_segment/             # LED 7-segment qua TM1637
+├── led_7_segment/             # LED 7-segment qua 74HC595 daisy-chain
 ├── plate_recognition/         # OCR bien so (Tesseract / ONNX)
 └── web_ui/                    # Flask dashboard
 ```
@@ -45,10 +45,11 @@ Moi subdir co:
 - `PWMServoController(BaseServoController)`: gpiozero.AngularServo, stub khi khong co hardware
 - `BarrierServo(PWMServoController)`: them `open_barrier()`/`close_barrier()` + auto-close timer
 
-### `led_7_segment/` (TM1637 backend)
+### `led_7_segment/` (74HC595 daisy-chain backend)
 - `BaseLEDDisplay` (ABC): `show_number(n)`, `clear()`, `cleanup()`, `is_available()`
-- `TM1637Display(BaseLEDDisplay)`: driver bit-bang, robust (retry, auto-degrade, thread-safe)
-- `DualTM1637Controller`: dieu khien 2 module TM1637 doc lap
+- `HC595Display(BaseLEDDisplay)`: chuoi 74HC595 daisy-chain, static display
+  (moi digit 1 chip rieng, khong multiplex). Chi 3 GPIO DATA/CLK/LOAD.
+  Ho tro common anode (default voi UHMXE-595-2) + reverse_order.
 
 ### `plate_recognition/`
 - `BasePlateRecognizer` (ABC): `_detect_plate()`, `_read_plate()` + pipeline `recognize()`

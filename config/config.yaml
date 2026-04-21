@@ -18,10 +18,12 @@ servo:
 
 led_7_segment:
   enabled: true
-  clk_pin: 23         # TM1637 CLK
-  dio_pin: 24         # TM1637 DIO
-  brightness: 3       # 0..7
-  num_digits: 4       # so digit cua module
+  data_pin: 5         # 74HC595 DATA cua module dau chuoi
+  clock_pin: 6        # 74HC595 CLK (shared qua chuoi daisy)
+  load_pin: 13        # 74HC595 LOAD / latch (shared)
+  num_digits: 2       # tong digit tren chuoi. 1 module = 2, 2 module noi tiep = 4
+  common_anode: true  # module UHMXE-595-2 la CA. Dat false neu dung CC
+  reverse_order: false   # true neu hien sai thu tu trai-phai sau khi dau noi
 
 parking:
   total_spots: 10

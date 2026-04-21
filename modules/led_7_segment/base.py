@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 class BaseLEDDisplay(ABC):
     """LED 7-segment truu tuong.
 
-    Moi backend (TM1637, MAX7219, I2C ...) implement it nhat 4 method:
+    Backend concrete (HC595, MAX7219, HT16K33 ...) implement it nhat 4 method:
       - show_number(n): hien so nguyen
       - clear(): tat het segment
       - cleanup(): giai phong hardware
