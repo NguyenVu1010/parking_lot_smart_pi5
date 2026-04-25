@@ -108,7 +108,7 @@ Dem so cho trong/da do (Canny edge density trong ROI)
     |
 Cap nhat parking_spots.csv
     |
-HC595Display hien so cho trong qua chuoi 74HC595 daisy-chain (static)
+HC595Display.show_number(free) hien so cho trong (static, daisy-chain)
 ```
 
 ### Thread 3: WebThread (Flask Dashboard)
@@ -160,47 +160,45 @@ KHONG dung SQLite. Tat ca du lieu luu bang CSV tren the nho SD.
 |----------|----------|---------|
 | Servo PWM (barrier) | GPIO 18 | Hardware PWM0 |
 | 74HC595 DATA | GPIO 5 | Serial data vao chuoi daisy |
-| 74HC595 CLK | GPIO 6 | Shift clock (shared qua ca chuoi) |
+| 74HC595 CLK | GPIO 6 | Shift clock (shared qua chuoi) |
 | 74HC595 LOAD | GPIO 13 | Storage clock / latch (shared) |
 
 Chi 3 GPIO du dieu khien toan bo chuoi bao nhieu module cung duoc.
 
-## So do dau noi 74HC595 daisy-chain
+## So do dau noi 74HC595 daisy-chain (module UHMXE-595-2, common anode)
 
-`HC595Display(BaseLEDDisplay)` - static, khong multiplex. Moi digit co chip
-74HC595 rieng trong chuoi shift register.
-
-**Vi du 2 module noi tiep, moi module 2 digit (total 4 digit):**
+Moi module connector 5 chan (VCC/GND/DATA/CLK/LOAD). Module 1 DATA noi Pi;
+module 2 DATA noi Q7' (serial out) cua module 1. CLK va LOAD shared.
 
 ```
-Raspberry Pi 5     Module 1 (gan Pi)          Module 2 (xa Pi)
---------------     -----------------          ----------------
-GPIO 5  (DATA) ──> DATA       Q7'(serial out) ──> DATA       Q7' (ko noi)
-GPIO 6  (CLK)  ──> CLK        CLK             ──> CLK
-GPIO 13 (LOAD) ──> LOAD       LOAD            ──> LOAD
-5V (hoac 3.3V) ──> VCC                        ──> VCC
-GND            ──> GND                        ──> GND
+Pi GPIO           Module 1 (gan Pi)         Module 2 (xa Pi)
+-------           -----------------         ----------------
+GPIO 5  (DATA) ─> DATA     Q7' (out) ─────> DATA     Q7' (ko noi)
+GPIO 6  (CLK)  ─> CLK      CLK       ─────> CLK
+GPIO 13 (LOAD) ─> LOAD     LOAD      ─────> LOAD
+5V             ─> VCC                ─────> VCC
+GND            ─> GND                ─────> GND
 ```
 
-Moi module 5 chan (VCC/GND/DATA/CLK/LOAD). Module 1 DATA noi Pi; module 2 DATA
-noi Q7' cua module 1. CLK va LOAD noi thang qua ca chuoi.
+Driver bit-bang MSB first qua `gpiozero.DigitalOutputDevice`. **Static display** -
+moi `show_number` shift `num_digits` byte + pulse LOAD, KHONG multiplex.
 
-**Common anode**: set `common_anode: true` trong config. Driver tu dong invert
-segment byte (LED sang o muc 0).
+**Common anode**: module UHMXE-595-2 la CA. Config mac dinh `common_anode: true`.
+Neu mua phai module CC, set `false` trong config.
 
-**reverse_order**: set `true` neu sau khi dau xong thay digit hien sai thu tu
-trai-phai (do internal wiring cua module).
+**reverse_order**: set `true` neu thu tu trai-phai bi dao sau khi dau noi
+(do internal wiring cua module).
 
 ### 74HC595 Pinout (DIP-16) - tham khao
 ```
         ┌──U──┐
-   Q1  1│     │16  VCC (5V hoac 3.3V)
+   Q1  1│     │16  VCC (5V)
    Q2  2│     │15  Q0
-   Q3  3│     │14  DS   ← DATA (tu Pi hoac tu chip truoc)
-   Q4  4│ 74  │13  OE   ← GND (active LOW - luon enable)
+   Q3  3│     │14  DS   ← DATA (tu Pi / chip truoc)
+   Q4  4│ 74  │13  OE   ← GND (active LOW)
    Q5  5│ HC  │12  STCP ← LOAD
    Q6  6│ 595 │11  SHCP ← CLK
-   Q7  7│     │10  MR   ← VCC (active LOW - khong reset)
+   Q7  7│     │10  MR   ← VCC (active LOW, tie HIGH)
   GND  8│     │ 9  Q7'  → DATA cua chip sau (daisy)
         └─────┘
 ```
@@ -248,7 +246,6 @@ class MAX7219Display(BaseLEDDisplay): ...
 - Config: doc tu `config/config.yaml` bang PyYAML
 - Khong dung SQLite, chi dung CSV voi module `csv` cua Python
 - GPIO: dung `gpiozero` lam chinh, fallback stub khi khong co hardware
-  hoac khong co pin factory (BadPinFactory)
 - Camera: dung `cv2.VideoCapture` trong thread rieng, auto-reconnect khi mat ket noi
 - OCR: dung Tesseract + pytesseract, nhieu phuong phap preprocessing, ho tro bien 1+2 dong
 - AI inference: ONNX Runtime cho YOLOv8n model (optional)
@@ -256,12 +253,11 @@ class MAX7219Display(BaseLEDDisplay): ...
 
 ## Quy uoc dat ten
 
-- File: snake_case (vd: `hc595_display.py`, `pwm_servo.py`)
-- Class: PascalCase (vd: `USBCamera`, `BarrierServo`, `HC595Display`)
-- Function/method: snake_case (vd: `read()`, `open_barrier()`, `show_number()`)
-- Hang so: UPPER_SNAKE_CASE (vd: `MOTION_THRESHOLD`, `MAX_PIN`)
+- File: snake_case (vd: `camera_manager.py`)
+- Class: PascalCase (vd: `CameraStream`, `DatabaseManager`)
+- Function/method: snake_case (vd: `read_frame()`, `open_barrier()`)
+- Hang so: UPPER_SNAKE_CASE (vd: `MOTION_THRESHOLD`)
 - CSV columns: snake_case
-- Abstract base class: prefix `Base` (vd: `BaseCamera`, `BaseLEDDisplay`)
 
 ## Tech Stack (toi uu cho Pi 5)
 
@@ -272,8 +268,7 @@ class MAX7219Display(BaseLEDDisplay): ...
 | OCR Python | pytesseract | pip |
 | AI Inference | ONNX Runtime (optional) | pip |
 | GPIO | gpiozero (co san tren Pi OS) | apt |
-| LED Display | 74HC595 daisy-chain (bit-bang, static) | GPIO truc tiep |
-| Servo | gpiozero AngularServo + threading.Timer | - |
+| LED Display | 74HC595 + gpiozero | GPIO truc tiep, khong can driver |
 | Web Dashboard | Flask | pip |
 | Config | PyYAML | apt + pip |
 | Data | CSV (built-in) | - |
@@ -283,22 +278,9 @@ class MAX7219Display(BaseLEDDisplay): ...
 
 - Moi thao tac doc/ghi CSV phai co lock (threading.Lock) vi nhieu thread cung truy cap
 - Camera co auto-reconnect: 30 fail lien tiep -> thu reconnect 3 lan
-- `BarrierServo` phai dong barrier ve vi tri close khi cleanup (auto)
-- LED driver co **auto-degrade** sau N loi GPIO lien tiep -> tu chuyen sang stub
-  mode, khong spam log
-- HC595 static display (khong thread) - moi update shift N byte + pulse LOAD
+- Servo phai dong barrier ve vi tri close khi ket thuc
 - Log tat ca hanh dong quan trong (xe vao, xe ra, loi, ...)
 - Anh bien so luu voi ten: `{timestamp}_{plate_number}.jpg`
 - Web dashboard polling: status/spots moi 2s, log moi 5s
 - Tat ca component co the bat/tat doc lap trong config.yaml (enabled: true/false)
 - Debug mode: doi `debug.enabled: true` de dung anh test thay camera
-- Mo rong module: tao file moi ke thua `base.py`, KHONG sua impl cu
-
-## Test
-
-```bash
-bash run_tests.sh
-```
-Cac nhom test chay duoc trong stub mode khong can Pi hardware:
-DB, detection, hardware smoke, plate recognition, pipeline, 74HC595
-(17 tests co protocol test voi FakeGPIO), servo robustness (29 tests).

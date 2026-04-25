@@ -275,8 +275,8 @@ class ParkTerm:
                 data_pin=led_cfg.get("data_pin", 5),
                 clock_pin=led_cfg.get("clock_pin", 6),
                 load_pin=led_cfg.get("load_pin", 13),
-                num_digits=led_cfg.get("num_digits", 4),
-                common_anode=led_cfg.get("common_anode", False),
+                num_digits=led_cfg.get("num_digits", 2),
+                common_anode=led_cfg.get("common_anode", True),
                 reverse_order=led_cfg.get("reverse_order", False),
             )
         else:

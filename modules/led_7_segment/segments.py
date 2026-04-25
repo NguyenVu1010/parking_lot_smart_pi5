@@ -1,4 +1,4 @@
-"""7-segment encoding helpers - shared giua cac LED driver (HC595, ...).
+"""7-segment encoding helpers - shared giua cac LED driver.
 
 Bit map theo quy uoc pho bien nhat:
     a=0x01, b=0x02, c=0x04, d=0x08, e=0x10, f=0x20, g=0x40, dp=0x80
@@ -41,8 +41,6 @@ BLANK = 0x00
 DASH = 0x40
 ERR_PATTERN = [0x79, 0x50, 0x50, 0x00]  # "Err "
 
-
-# ---------- Helpers (pure - no GPIO) ----------
 
 def _coerce_int(value) -> Optional[int]:
     """Convert value to int safely. Returns None on failure or NaN/Inf."""
@@ -88,8 +86,8 @@ def _encode_number(n: Optional[int], width: int,
     Format:
         42, w=4, lz=False   -> "  42"
         42, w=4, lz=True    -> "0042"
-        -15, w=4, lz=False  -> " -15"   (sign immediately before digits)
-        -15, w=4, lz=True   -> "-015"   (sign leading, body zero-padded)
+        -15, w=4, lz=False  -> " -15"
+        -15, w=4, lz=True   -> "-015"
     """
     if width <= 0:
         return []

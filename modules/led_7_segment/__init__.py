@@ -1,7 +1,7 @@
-"""LED 7-segment display module - 74HC595 backend.
+"""LED 7-segment display module - 74HC595 daisy-chain backend.
 
-Dau vao: so nguyen. Dau ra: dieu khien module LED 7-segment qua IC 74HC595
-shift register + software multiplex.
+Dau vao: so nguyen. Dau ra: dieu khien chuoi 74HC595 qua 3 GPIO
+(DATA/CLK/LOAD). Moi digit co 1 chip trong chuoi, static display.
 """
 
 from modules.led_7_segment.base import BaseLEDDisplay

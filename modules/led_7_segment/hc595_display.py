@@ -1,42 +1,26 @@
 """74HC595 daisy-chained shift register LED driver (static, no multiplex).
 
-Topology (module UHMXE-595-2 va tuong tu):
-    2 module noi tiep, moi module 2 digit = 4 digit tong.
-    Moi digit co 1x 74HC595 rieng trong chuoi shift register.
-    Moi chip drive 8 segment cua 1 digit tuong ung (static - luon sang).
+Topology (UHMXE-595-2 va tuong tu):
+    N module noi tiep, moi module 1+ digit. Moi digit co 1x 74HC595 rieng
+    trong chuoi shift register. Static display - moi chip drive 8 segment
+    cua 1 digit, luon sang, khong multiplex.
 
 Connector 5 chan moi module: VCC, GND, DATA, CLK, LOAD.
-Khi daisy-chain: module 1 DATA noi Pi. Module 1 Q7' (serial out) noi DATA
-cua module 2. CLK va LOAD noi chung qua ca 2 module.
+Khi daisy-chain: module 1 DATA noi Pi, module 1 Q7' noi DATA module 2,
+CLK va LOAD shared.
 
-So do daisy-chain:
-
-    Pi GPIO        Module 1 (gan Pi)        Module 2 (xa Pi)
-    -------        -----------------        ----------------
-    data_pin  ───> DATA          Q7' ────>  DATA          Q7' (khong noi)
-    clock_pin ───> CLK           CLK  ────> CLK
-    load_pin  ───> LOAD          LOAD ────> LOAD
-    5V (hoac 3.3V) ────────────> VCC <────> VCC
-    GND ────────────────────────> GND <────> GND
-
-Shift order:
-    - Bit shift MSB first, byte sau cung = sits in chip nearest Pi (module 1)
-    - Goi `_display(bytes_list)` voi `bytes_list` theo thu tu HIEN THI
-      (trai -> phai). Driver tu reverse khi shift.
-
-So sanh voi multiplex variant (da bo):
-    - Static - moi digit luon sang -> khong nhap nhay, KHONG can thread.
-    - Moi lan update = shift N byte + pulse LOAD (N = num_digits).
-    - Chi 3 GPIO (data, clock, load), khong can digit-select pin.
+Common cathode (default) vs common anode:
+    - CC: segment byte bit=1 -> Q HIGH -> segment sang
+    - CA: segment byte bit=1 -> Q HIGH -> segment TAT. Driver tu invert
+      byte (~b & 0xFF) khi common_anode=True de sua.
 
 Design principles:
     - Public methods KHONG raise - tra bool + log.
-    - Thread-safe voi RLock + timeout.
+    - Thread-safe voi RLock + timeout 1s.
     - Idempotent cleanup, context manager, __del__ safe.
     - Input coercion: None/NaN/Inf/str/bool xu ly gracefully.
     - Graceful degradation: stub mode neu gpiozero/pin factory unavailable.
     - Auto-degrade sau N lan GPIO failure lien tiep.
-    - Common cathode (default) + common anode (invert segment byte).
 """
 
 import logging
@@ -76,7 +60,7 @@ except ImportError:
 
 
 MAX_PIN = 255
-MAX_DIGITS = 16       # chi gioi han thuc te, khong phai phan cung
+MAX_DIGITS = 16
 LOCK_TIMEOUT_S = 1.0
 DEFAULT_MAX_CONSECUTIVE_FAILURES = 10
 
@@ -93,11 +77,12 @@ class HC595Display(BaseLEDDisplay):
     load_pin : int
         GPIO noi LOAD / STCP / latch (shared qua ca chuoi).
     num_digits : int
-        Tong so digit tren toan chuoi. Vi du: 2 module x 2 digit = 4.
+        Tong so digit tren toan chuoi. Vi du: 1 module x 2 digit = 2.
     common_anode : bool
-        True neu LED common anode (invert segment byte). Default False (CC).
+        True neu LED common anode (invert segment byte). Default True vi module
+        UHMXE-595-2 va pho bien nhat la CA. Dat False khi dung module CC.
     reverse_order : bool
-        Neu hien thi bi dao thu tu trai-phai sau khi dau noi, set True.
+        True neu hien thi bi dao thu tu trai-phai sau khi dau noi.
         Default False (natural: digit 0 la left-most).
     retry_count : int
         Retry shift + load khi loi GPIO. Default 2.
@@ -115,8 +100,8 @@ class HC595Display(BaseLEDDisplay):
         data_pin: int = 5,
         clock_pin: int = 6,
         load_pin: int = 13,
-        num_digits: int = 4,
-        common_anode: bool = False,
+        num_digits: int = 2,
+        common_anode: bool = True,
         reverse_order: bool = False,
         retry_count: int = 2,
         max_consecutive_failures: int = DEFAULT_MAX_CONSECUTIVE_FAILURES,
@@ -135,7 +120,6 @@ class HC595Display(BaseLEDDisplay):
         self.retry_count = int(retry_count)
         self._max_fail = int(max_consecutive_failures)
 
-        # Buffer segment byte theo thu tu display (index 0 = leftmost)
         self._digits = [BLANK] * self.num_digits
         self._lock = threading.RLock()
 
@@ -147,11 +131,8 @@ class HC595Display(BaseLEDDisplay):
         self._fail_count = 0
 
         self._try_init_gpio()
-        # Shift blank ngay sau init de dam bao chip state dung
         if self._available:
             self._push_buffer_to_hardware()
-
-    # ----- Validation -----
 
     @staticmethod
     def _validate_init(data_pin, clock_pin, load_pin, num_digits,
@@ -184,8 +165,6 @@ class HC595Display(BaseLEDDisplay):
             raise ValueError(
                 f"max_consecutive_failures phai int >= 1, "
                 f"got {max_consecutive_failures!r}")
-
-    # ----- GPIO setup / teardown -----
 
     def _try_init_gpio(self) -> None:
         if not _GPIOZERO_AVAILABLE:
@@ -221,8 +200,6 @@ class HC595Display(BaseLEDDisplay):
                     logger.debug("HC595 close %s: %s", attr, e)
                 setattr(self, attr, None)
 
-    # ----- Low-level protocol (caller phai giu lock) -----
-
     def _shift_byte(self, data: int) -> None:
         """Shift 1 byte MSB first qua chuoi daisy. KHONG pulse LOAD."""
         data &= 0xFF
@@ -251,10 +228,7 @@ class HC595Display(BaseLEDDisplay):
         if self.reverse_order:
             shift_order = list(self._digits)
         else:
-            # Daisy: bytes shifted duoc day vao chip gan Pi nhat.
-            # Muon digit 0 (leftmost) nam o chip gan Pi -> shift LAST.
             shift_order = list(reversed(self._digits))
-
         for byte in shift_order:
             self._shift_byte(byte)
         self._pulse_load()
@@ -311,11 +285,7 @@ class HC595Display(BaseLEDDisplay):
         return bool(self._available) and not self._closed
 
     def write_segments(self, segments: Iterable[int], pos: int = 0) -> bool:
-        """Ghi segment bytes vao buffer + push xuong hardware.
-
-        Segment byte theo bit map: a=0x01, b=0x02, c=0x04, d=0x08,
-        e=0x10, f=0x20, g=0x40, dp=0x80.
-        """
+        """Ghi segment bytes vao buffer + push xuong hardware."""
         if self._closed:
             return False
         try:
@@ -428,19 +398,14 @@ if __name__ == "__main__":
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
 
-    # 2 module x 2 digit = 4 digit
-    with HC595Display(
-        data_pin=5, clock_pin=6, load_pin=13,
-        num_digits=4,
-    ) as display:
+    # 1 module x 2 digit = 2 (common anode la pho bien nhat)
+    with HC595Display(num_digits=2, common_anode=True) as display:
         try:
-            for i in (0, 5, 42, 1234, -99, 9999, None):
+            for i in (0, 5, 42, 99, -9, 100, None):
                 print(f"show_number({i!r})")
                 display.show_number(i)
                 time.sleep(1)
-            display.show_text("HELO")
-            time.sleep(1)
-            display.show_hex(0xBEEF)
+            display.show_text("OK")
             time.sleep(1)
         except KeyboardInterrupt:
             print("\nInterrupted.")
