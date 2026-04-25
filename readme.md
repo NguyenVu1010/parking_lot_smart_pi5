@@ -11,8 +11,9 @@ Doc `logs/app.log` de theo doi hoat dong he thong dang chay tren Pi.
 
 He thong bai do xe thong minh chay tren Raspberry Pi 5 voi:
 - 2 USB camera (1 camera cong vao/ra, 1 camera toan canh) - co the bat/tat tung camera
-- Servo motor PWM dieu khien barrier
-- LED 7 doan qua chuoi 74HC595 daisy-chain (common anode), 2+ digit tuy so module
+- Servo motor PWM dieu khien barrier (BarrierServo + MultiServoController cho N servo)
+- LED 7 doan qua chuoi **74HC595 daisy-chain** (static, khong multiplex) - moi
+  digit co chip rieng, chi 3 GPIO du dieu khien ca chuoi
 - Nhan dien bien so xe bang OpenCV + Tesseract OCR (ho tro bien 1 dong va 2 dong)
 - Phat hien cho trong/da do bang xu ly anh (edge detection trong ROI)
 - Luu tru CSV tren the nho SD (khong dung SQLite)
@@ -32,7 +33,7 @@ PLsm/
 │   └── settings.json            # Quyen va rule cho Claude
 ├── config/
 │   ├── CLAUDE.md                # Huong dan sub-agent xu ly config
-│   ├── config.yaml              # Cau hinh he thong (camera, servo, display, web, debug)
+│   ├── config.yaml              # Cau hinh he thong (camera, servo, led, web, debug)
 │   └── parking_map.json         # Toa do ROI 10 cho do (A1-A5, B1-B5)
 ├── modules/                     # Moi module = 1 subdir voi base.py (ABC) + impl
 │   ├── CLAUDE.md
@@ -40,10 +41,11 @@ PLsm/
 │   ├── camera_manager/          # BaseCamera + USBCamera + MockCamera
 │   ├── direction_detector/      # BaseDirectionDetector + MOG2DirectionDetector
 │   ├── parking_detector/        # BaseParkingDetector + EdgeParkingDetector
-│   ├── servo_controller/        # BaseServoController + PWMServoController + BarrierServo
-│   ├── led_7_segment/           # BaseLEDDisplay + HC595Display (74HC595 daisy-chain)
-│   ├── plate_recognition/       # BasePlateRecognizer + Contour + Tesseract + ONNX
-│   └── web_ui/                  # Flask dashboard
+│   ├── servo_controller/        # BaseServoController + PWMServoController +
+│   │                            #   BarrierServo + MultiServoController
+│   ├── led_7_segment/           # BaseLEDDisplay + HC595Display (74HC595 shift register)
+│   ├── plate_recognition/       # BasePlateRecognizer + Contour/Tesseract/ONNX
+│   └── web_ui/                  # Flask dashboard (server.py + templates/ + static/)
 ├── database/
 │   ├── CLAUDE.md                # Huong dan sub-agent xu ly database
 │   ├── __init__.py
@@ -76,9 +78,9 @@ PLsm/
 
 ### Thread 1: GateThread (Camera cong)
 ```
-Doc frame tu camera cong (hoac MockCamera khi debug)
+Doc frame tu USBCamera (hoac MockCamera khi debug)
     |
-Phat hien chuyen dong (BackgroundSubtractorMOG2)
+MOG2DirectionDetector phat hien chuyen dong
     |
 Xac dinh huong IN/OUT (2 virtual line: A=200, B=400)
     |
@@ -91,16 +93,16 @@ Kiem tra quyen vao:
   - mode "all": chi can con cho trong
   - mode "whitelist": kiem tra vehicles.csv
     |
-Mo/Dong servo barrier (tu dong dong sau hold_time giay)
+BarrierServo.open_barrier() (tu dong dong sau hold_time giay)
     |
 Ghi parking_log.csv + luu anh bien so vao data/plates/
 ```
 
 ### Thread 2: ParkingThread (Camera toan canh)
 ```
-Doc frame camera toan canh moi 2 giay
+Doc frame USBCamera moi 2 giay
     |
-Phan tich ROI tung cho do (doc parking_map.json - 10 spots)
+EdgeParkingDetector phan tich ROI tung cho do (10 spots)
     |
 Dem so cho trong/da do (Canny edge density trong ROI)
     |
@@ -207,7 +209,7 @@ Neu mua phai module CC, set `false` trong config.
 |---------|---------|-------|
 | `cameras.gate` | enabled, device_id, resolution | Camera cong (bat/tat) |
 | `cameras.overview` | enabled, device_id, resolution | Camera toan canh (bat/tat) |
-| `servo` | enabled, pin, open_angle, close_angle, hold_time | Dieu khien barrier |
+| `servo` | enabled, name, pin, open_angle, close_angle, hold_time | BarrierServo |
 | `led_7_segment` | enabled, data_pin, clock_pin, load_pin, num_digits, common_anode, reverse_order | LED 74HC595 daisy-chain |
 | `parking` | total_spots, mode | So cho + che do (all/whitelist) |
 | `detection` | motion_threshold, spot_occupied_threshold, check_interval | Nguong phat hien |

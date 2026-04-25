@@ -80,7 +80,7 @@ def test_display_init():
     """HC595Display khoi tao thanh cong (stub mode)."""
     from modules.led_7_segment import HC595Display
 
-    display = HC595Display(num_digits=2, common_anode=True)
+    display = HC595Display()
     display.cleanup()
     print("[PASS] test_display_init")
 
@@ -89,7 +89,7 @@ def test_display_show_number():
     """show_number khong crash voi cac gia tri bien."""
     from modules.led_7_segment import HC595Display
 
-    display = HC595Display(num_digits=2, common_anode=True)
+    display = HC595Display()
 
     for n in (0, 5, 10, 99, -1, 100, 9999, -1000, None):
         result = display.show_number(n)
