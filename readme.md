@@ -11,8 +11,9 @@ Doc `logs/app.log` de theo doi hoat dong he thong dang chay tren Pi.
 
 He thong bai do xe thong minh chay tren Raspberry Pi 5 voi:
 - 2 USB camera (1 camera cong vao/ra, 1 camera toan canh) - co the bat/tat tung camera
-- Servo motor PWM dieu khien barrier
-- LED 7 doan qua chuoi 74HC595 daisy-chain (common anode), 2+ digit tuy so module
+- Servo motor PWM dieu khien barrier (BarrierServo + MultiServoController cho N servo)
+- LED 7 doan qua chuoi **74HC595 daisy-chain** (static, khong multiplex) - moi
+  digit co chip rieng, chi 3 GPIO du dieu khien ca chuoi
 - Nhan dien bien so xe bang OpenCV + Tesseract OCR (ho tro bien 1 dong va 2 dong)
 - Phat hien cho trong/da do bang xu ly anh (edge detection trong ROI)
 - Luu tru CSV tren the nho SD (khong dung SQLite)

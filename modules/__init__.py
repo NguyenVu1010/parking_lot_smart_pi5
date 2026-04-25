@@ -5,10 +5,7 @@ from modules.direction_detector import BaseDirectionDetector, MOG2DirectionDetec
 from modules.parking_detector import BaseParkingDetector, EdgeParkingDetector
 from modules.servo_controller import BaseServoController, PWMServoController, BarrierServo
 from modules.led_7_segment import BaseLEDDisplay, HC595Display
-from modules.gate_cluster import (
-    BaseGateCluster, GateCluster, IRSensor, StatusLED,
-    MultiGateController,
-)
+from modules.lcd_display import BaseLCDDisplay, I2CLCD
 from modules.plate_recognition import (
     BasePlateRecognizer, ContourPlateDetector,
     TesseractRecognizer, ONNXRecognizer, create_recognizer,
@@ -21,8 +18,7 @@ __all__ = [
     "BaseParkingDetector", "EdgeParkingDetector",
     "BaseServoController", "PWMServoController", "BarrierServo",
     "BaseLEDDisplay", "HC595Display",
-    "BaseGateCluster", "GateCluster", "IRSensor", "StatusLED",
-    "MultiGateController",
+    "BaseLCDDisplay", "I2CLCD",
     "BasePlateRecognizer", "ContourPlateDetector",
     "TesseractRecognizer", "ONNXRecognizer", "create_recognizer",
     "create_web_app",
