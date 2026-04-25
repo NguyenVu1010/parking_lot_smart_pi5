@@ -299,8 +299,8 @@ def _build_parser() -> argparse.ArgumentParser:
                     help="GPIO LED do (default 22)")
     p2.add_argument("--green", type=int, default=23,
                     help="GPIO LED xanh (default 23)")
-    p2.add_argument("--open-angle", type=int, default=90,
-                    help="Goc servo khi mo (default 90)")
+    p2.add_argument("--open-angle", type=int, default=-90,
+                    help="Goc servo khi mo. Default -90 (cong vao, goc am)")
     p2.add_argument("--close-angle", type=int, default=0,
                     help="Goc servo khi dong (default 0)")
     p2.add_argument("--hold", type=int, default=5,

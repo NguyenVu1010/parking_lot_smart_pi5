@@ -11,8 +11,8 @@ cameras:
 servo:
   enabled: true
   name: "gate"        # ten servo (BarrierServo nhan name + angle)
-  pin: 18
-  open_angle: 90
+  pin: 18             # BCM 18 = chan vat ly 12
+  open_angle: -90     # cong vao: mo theo chieu am (chot sau calibrate)
   close_angle: 0
   hold_time: 5        # giu barrier mo (giay)
 

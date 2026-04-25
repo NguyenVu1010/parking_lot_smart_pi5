@@ -24,34 +24,40 @@ class BarrierServo(PWMServoController):
     name : str
         Ten barrier (vd "gate", "entry", "exit"). Default "barrier".
     pin : int
-        GPIO pin servo signal. Default 18.
-    open_angle : float
-        Goc vi tri barrier MO. Se bi clamp vao [min_angle, max_angle].
-    close_angle : float
-        Goc vi tri barrier DONG. Se bi clamp vao [min_angle, max_angle].
-    hold_time : float
-        Giay giu barrier mo truoc khi tu dong dong. 0 = khong auto-close.
-        Phai >= 0.
-    **kwargs
-        Tham so bo sung forward cho PWMServoController
-        (min_angle, max_angle, min_pulse_width, max_pulse_width, retry_count,
-        max_consecutive_failures, min_move_interval_s).
+        GPIO pin servo signal (BCM). Default 18 (chan vat ly 12).
+    open_angle : int
+        Goc tuong ung vi tri barrier MO. Default 90. Ho tro goc am (vd -90).
+    close_angle : int
+        Goc tuong ung vi tri barrier DONG. Default 0.
+    hold_time : int
+        Giay giu barrier mo truoc khi tu dong dong. Default 5.
+    min_angle, max_angle : int | None
+        Range cho phep cua servo. Neu None (default), tu dong mo rong de
+        bao gom open_angle va close_angle - tranh bi clamp khi dung goc am.
     """
 
     def __init__(
         self,
         name: str = "barrier",
         pin: int = 18,
-        open_angle: float = 90,
-        close_angle: float = 0,
-        hold_time: float = 5,
-        **kwargs,
+        open_angle: int = 90,
+        close_angle: int = 0,
+        hold_time: int = 5,
+        min_angle: int | None = None,
+        max_angle: int | None = None,
     ) -> None:
-        # Validate hold_time PRE-super so we fail fast with clear message
-        ht = _coerce_float(hold_time)
-        if ht is None or ht < 0:
-            raise ValueError(
-                f"hold_time phai la so >= 0, got {hold_time!r}")
+        if min_angle is None:
+            min_angle = min(0, open_angle, close_angle)
+        if max_angle is None:
+            max_angle = max(180, open_angle, close_angle)
+        super().__init__(
+            name=name, pin=pin,
+            min_angle=min_angle, max_angle=max_angle,
+        )
+        self.open_angle = open_angle
+        self.close_angle = close_angle
+        self.hold_time = hold_time
+        self._timer: threading.Timer | None = None
 
         super().__init__(name=name, pin=pin, **kwargs)
 
