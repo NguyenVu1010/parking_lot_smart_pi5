@@ -13,7 +13,11 @@
       "Bash(mount)",
       "Read(//home/nguyen1/.ssh/**)",
       "Bash(ssh:*)",
-      "Bash(curl:*)"
+      "Bash(curl:*)",
+      "Bash(source:*)"
+    ],
+    "hook":[
+      "source venv/bin/activate"
     ]
   }
 }

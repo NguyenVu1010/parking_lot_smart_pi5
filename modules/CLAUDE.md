@@ -1,78 +1,85 @@
 # Modules - Huong dan cho sub-agent
 
 ## Pham vi
-Thu muc nay chua tat ca module xu ly cua he thong PLsm.
-Moi module la 1 class doc lap, co the test rieng.
+Thu muc nay chua tat ca module xu ly cua he thong PLsm. Moi module la 1 **subdir
+rieng**, co `base.py` (abstract base class) + 1 hoac nhieu concrete impl. Mo hinh
+nay giup de mo rong: them backend moi chi can them file ke thua base.
 
-## Tong quan modules
+## Cau truc tong quan
 
-### camera_manager.py
-- Class `CameraStream`: mo USB camera bang OpenCV trong thread rieng
-  - `__init__(device_id, resolution)`: mo camera, bat dau thread
-  - `read()`: tra ve frame moi nhat (non-blocking, thread-safe)
-  - `release()`: dung thread, giai phong camera
-  - `_reconnect()`: tu dong ket noi lai khi mat camera (3 lan, exponential backoff)
-  - Auto-reconnect sau 30 lan fail lien tiep
-- Class `MockCameraStream`: doc anh tu thu muc, cycle nhu video (debug mode)
-  - `__init__(images_dir, resolution, fps)`: load tat ca .jpg/.png
-  - `read()` / `release()`: cung API nhu CameraStream
-  - Dung thay camera that khi `debug.enabled: true` trong config
+```
+modules/
+├── __init__.py                # re-export public API tat ca module
+├── camera_manager/            # nguon hinh anh
+├── direction_detector/        # phat hien huong xe (IN/OUT)
+├── parking_detector/          # phat hien cho do trong/da do
+├── servo_controller/          # dieu khien servo (API: name + angle)
+├── led_7_segment/             # LED 7-segment qua 74HC595 daisy-chain
+├── plate_recognition/         # OCR bien so (Tesseract / ONNX)
+└── web_ui/                    # Flask dashboard
+```
 
-### plate_recognition.py
-- Class `BasePlateRecognizer` (ABC): base class cho moi backend OCR
-  - `recognize(frame)`: pipeline chinh: detect -> crop -> OCR -> save anh
-  - `_detect_plate(frame)` / `_read_plate(plate_img)`: abstract methods
-- Class `ContourPlateDetector`: tim vung bien so bang contour analysis
-  - `detect(frame)`: tra ve anh crop bien so hoac None
-  - `detect_with_bbox(frame)`: tra ve (crop, (x,y,w,h)) - co toa do bbox
-  - 2-pass detection: 4-vertex contour truoc, bbox fallback sau
-  - Gioi han area: 0.2%-8% frame, aspect ratio: 1.5-6.0
-- Class `TesseractRecognizer`: OCR bang Tesseract
-  - `_preprocess(plate_img)`: tra ve LIST 4 anh (Otsu, CLAHE+Otsu, Adaptive, Inverted+Dilate)
-  - `_read_plate(plate_img)`: thu tat ca preprocessing x PSM modes, chon ket qua tot nhat
-  - Tu dong chon PSM 6 (block/2 dong) hay PSM 7 (1 dong) theo aspect ratio
-  - Ket hop image_to_string + image_to_data de tang do chinh xac
-- Class `ONNXRecognizer`: OCR bang ONNX models (YOLOv8n detect + CRNN OCR)
-  - Fallback ve ContourPlateDetector neu khong co model file
-- Factory: `create_recognizer(backend="tesseract"|"onnx", **kwargs)`
+Moi subdir co:
+- `__init__.py`: re-export public API
+- `base.py`: abstract base class (ABC)
+- 1+ concrete impl file
+- `CLAUDE.md`: huong dan rieng cho module do
 
-### direction_detector.py
-- Class `DirectionDetector`: xac dinh xe VAO hay RA
-  - `__init__(line_a_y, line_b_y, min_contour_area)`: 2 virtual line
-  - `detect(frame)`: tra ve "IN", "OUT", hoac None
-  - `reset()`: xoa trang thai tracking
-  - Dung `cv2.createBackgroundSubtractorMOG2()` phat hien chuyen dong
-  - Theo doi centroid: cat A roi B = IN, cat B roi A = OUT
+## Cac module
 
-### parking_detector.py
-- Class `ParkingDetector`: phat hien cho trong/da do
-  - `__init__(spots_config, threshold)`: nhan ROI tu parking_map.json
-  - `detect(frame)`: phan tich tat ca spots, tra ve list dicts
-  - `count_free(results)`: static method dem cho trong
-  - Canny edge density trong ROI: nhieu edge = co xe, it edge = trong
+### `camera_manager/`
+- `BaseCamera` (ABC): `read()`, `release()`, `resolution`
+- `USBCamera(BaseCamera)`: OpenCV VideoCapture trong daemon thread, auto-reconnect
+- `MockCamera(BaseCamera)`: cycle qua anh trong thu muc, dung cho debug mode
 
-### servo_controller.py
-- Class `ServoController`: dieu khien barrier servo PWM
-  - `__init__(pin, open_angle, close_angle, hold_time)`
-  - `open_barrier()`: quay den open_angle, tu dong dong sau hold_time giay
-  - `close_barrier()`: quay ve close_angle, huy timer
-  - `cleanup()`: dong barrier, giai phong GPIO
-  - Dung `gpiozero.AngularServo`, stub mode khi khong co hardware
+### `direction_detector/`
+- `BaseDirectionDetector` (ABC): `detect(frame) -> "IN"|"OUT"|None`, `reset()`
+- `MOG2DirectionDetector(BaseDirectionDetector)`: BackgroundSubtractorMOG2 + 2 virtual line
 
-### display_controller.py
-- Class `DisplayController`: dieu khien 2-digit 7-segment LED qua 74HC595
-  - `__init__(data_pin, clock_pin, latch_pin, dig1_pin, dig2_pin)`
-  - `show_number(n)`: hien so 0-99 (clamp)
-  - `clear()` / `cleanup()`: tat LED, dung thread, giai phong GPIO
-  - `_shift_out(data)`: shift 8 bits MSB first + latch
-  - `_multiplex_loop()`: daemon thread, luan phien 2 digit ~100Hz
-  - Dung `gpiozero.OutputDevice`, stub mode khi khong co hardware
+### `parking_detector/`
+- `BaseParkingDetector` (ABC): `detect(frame) -> list[dict]`, `count_free()` (static)
+- `EdgeParkingDetector(BaseParkingDetector)`: Canny edge density trong moi ROI
 
-## Quy tac code trong modules
-- Moi module PHAI co `if __name__ == "__main__"` de test doc lap
-- Tat ca class PHAI nhan config tu constructor (khong hardcode)
-- Dung `logging` module, KHONG dung print() trong production
-- Thread-safe: moi thao tac anh huong shared state phai co lock
-- Xu ly exception day du, log loi, KHONG de crash chuong trinh chinh
-- Graceful degradation: chay stub mode khi khong co hardware (gpiozero missing)
-- Docstring cho moi class va method public
+### `servo_controller/` (API: ten + goc)
+- `BaseServoController` (ABC): `__init__(name)`, `set_angle(angle)`, `current_angle`, `cleanup()`
+- `PWMServoController(BaseServoController)`: gpiozero.AngularServo, stub khi khong co hardware
+- `BarrierServo(PWMServoController)`: them `open_barrier()`/`close_barrier()` + auto-close timer
+
+### `led_7_segment/` (74HC595 daisy-chain backend)
+- `BaseLEDDisplay` (ABC): `show_number(n)`, `clear()`, `cleanup()`, `is_available()`
+- `HC595Display(BaseLEDDisplay)`: chuoi 74HC595 daisy-chain, static display
+  (moi digit 1 chip rieng, khong multiplex). Chi 3 GPIO DATA/CLK/LOAD.
+  Ho tro common anode (default voi UHMXE-595-2) + reverse_order.
+
+### `plate_recognition/`
+- `BasePlateRecognizer` (ABC): `_detect_plate()`, `_read_plate()` + pipeline `recognize()`
+- `ContourPlateDetector`: tim vung bien so bang contour analysis (shared)
+- `TesseractRecognizer(BasePlateRecognizer)`: Tesseract OCR
+- `ONNXRecognizer(BasePlateRecognizer)`: YOLOv8n + CRNN
+- `create_recognizer(backend, **kwargs)`: factory
+
+### `web_ui/`
+- `create_web_app(db, cam_gate, cam_overview, servo, config, gate_pipeline, recognizer) -> Flask`
+- 14+ REST API + 3 MJPEG streams + dashboard HTML/CSS/JS
+- Chay nhu daemon thread trong ParkTerm
+
+## Quy tac code chung
+
+- Moi module subdir PHAI co `base.py` voi abstract base class
+- Concrete class PHAI ke thua base, co the chay doc lap (`if __name__ == "__main__"`)
+- Tat ca class PHAI nhan config qua constructor (khong hardcode)
+- Dung `logging` module, KHONG dung `print()` trong production
+- Thread-safe: moi shared state phai co lock
+- Graceful degradation: stub mode khi khong co hardware (gpiozero missing/no pin factory)
+- Public method KHONG raise (cho hardware modules) - tra False/None va log
+- Docstring cho moi class va public method
+
+## Mo rong them backend
+
+1. Tao file moi trong subdir tuong ung (vd `modules/camera_manager/rtsp_camera.py`)
+2. Ke thua abstract base (`BaseCamera`, `BaseDirectionDetector`, ...)
+3. Implement cac abstract method
+4. Dang ky vao `__init__.py` cua subdir
+5. Cap nhat `modules/__init__.py` neu can re-export
+6. Cap nhat `CLAUDE.md` cua subdir
+7. Them test trong `tests/`
