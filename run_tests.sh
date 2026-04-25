@@ -33,8 +33,8 @@ echo "--- [6/7] LED 7-segment (74HC595) Tests ---"
 python3 tests/test_led_hc595.py
 
 echo ""
-echo "--- [7/7] LCD I2C (HD44780) Tests ---"
-python3 tests/test_lcd.py
+echo "--- [7/7] Gate Cluster Tests ---"
+python3 tests/test_gate_cluster.py
 
 echo ""
 echo "============================================"

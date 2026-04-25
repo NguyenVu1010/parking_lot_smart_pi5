@@ -33,7 +33,7 @@ PLsm/
 │   └── settings.json            # Quyen va rule cho Claude
 ├── config/
 │   ├── CLAUDE.md                # Huong dan sub-agent xu ly config
-│   ├── config.yaml              # Cau hinh he thong (camera, servo, led, web, debug)
+│   ├── config.yaml              # Cau hinh he thong (camera, servo, display, web, debug)
 │   └── parking_map.json         # Toa do ROI 10 cho do (A1-A5, B1-B5)
 ├── modules/                     # Moi module = 1 subdir voi base.py (ABC) + impl
 │   ├── CLAUDE.md
@@ -41,11 +41,10 @@ PLsm/
 │   ├── camera_manager/          # BaseCamera + USBCamera + MockCamera
 │   ├── direction_detector/      # BaseDirectionDetector + MOG2DirectionDetector
 │   ├── parking_detector/        # BaseParkingDetector + EdgeParkingDetector
-│   ├── servo_controller/        # BaseServoController + PWMServoController +
-│   │                            #   BarrierServo + MultiServoController
-│   ├── led_7_segment/           # BaseLEDDisplay + HC595Display (74HC595 shift register)
-│   ├── plate_recognition/       # BasePlateRecognizer + Contour/Tesseract/ONNX
-│   └── web_ui/                  # Flask dashboard (server.py + templates/ + static/)
+│   ├── servo_controller/        # BaseServoController + PWMServoController + BarrierServo
+│   ├── led_7_segment/           # BaseLEDDisplay + HC595Display (74HC595 daisy-chain)
+│   ├── plate_recognition/       # BasePlateRecognizer + Contour + Tesseract + ONNX
+│   └── web_ui/                  # Flask dashboard
 ├── database/
 │   ├── CLAUDE.md                # Huong dan sub-agent xu ly database
 │   ├── __init__.py
@@ -78,9 +77,9 @@ PLsm/
 
 ### Thread 1: GateThread (Camera cong)
 ```
-Doc frame tu USBCamera (hoac MockCamera khi debug)
+Doc frame tu camera cong (hoac MockCamera khi debug)
     |
-MOG2DirectionDetector phat hien chuyen dong
+Phat hien chuyen dong (BackgroundSubtractorMOG2)
     |
 Xac dinh huong IN/OUT (2 virtual line: A=200, B=400)
     |
@@ -93,16 +92,16 @@ Kiem tra quyen vao:
   - mode "all": chi can con cho trong
   - mode "whitelist": kiem tra vehicles.csv
     |
-BarrierServo.open_barrier() (tu dong dong sau hold_time giay)
+Mo/Dong servo barrier (tu dong dong sau hold_time giay)
     |
 Ghi parking_log.csv + luu anh bien so vao data/plates/
 ```
 
 ### Thread 2: ParkingThread (Camera toan canh)
 ```
-Doc frame USBCamera moi 2 giay
+Doc frame camera toan canh moi 2 giay
     |
-EdgeParkingDetector phan tich ROI tung cho do (10 spots)
+Phan tich ROI tung cho do (doc parking_map.json - 10 spots)
     |
 Dem so cho trong/da do (Canny edge density trong ROI)
     |
@@ -209,7 +208,7 @@ Neu mua phai module CC, set `false` trong config.
 |---------|---------|-------|
 | `cameras.gate` | enabled, device_id, resolution | Camera cong (bat/tat) |
 | `cameras.overview` | enabled, device_id, resolution | Camera toan canh (bat/tat) |
-| `servo` | enabled, name, pin, open_angle, close_angle, hold_time | BarrierServo |
+| `servo` | enabled, pin, open_angle, close_angle, hold_time | Dieu khien barrier |
 | `led_7_segment` | enabled, data_pin, clock_pin, load_pin, num_digits, common_anode, reverse_order | LED 74HC595 daisy-chain |
 | `parking` | total_spots, mode | So cho + che do (all/whitelist) |
 | `detection` | motion_threshold, spot_occupied_threshold, check_interval | Nguong phat hien |
