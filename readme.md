@@ -58,15 +58,15 @@ PLsm/
 │   ├── test_images/             # Anh test cho debug mode
 │   └── image/                   # Anh mau/tham khao
 ├── tools/
-│   └── generate_test_images.py  # Tao anh test voi bien so gia
+│   ├── generate_test_images.py  # Tao anh test voi bien so gia
+│   └── test_hc595_hardware.py   # Hardware test HC595 (9 pattern, CLI)
 ├── tests/
 │   ├── test_db.py               # Database (5 tests)
 │   ├── test_detection.py        # Direction + parking (7 tests)
-│   ├── test_hardware.py         # Servo + LED init smoke (6 tests)
+│   ├── test_hardware.py         # Servo + LED smoke (6 tests)
 │   ├── test_plate.py            # Plate recognition (6 tests)
 │   ├── test_pipeline.py         # Pipeline integration (9 tests)
-│   ├── test_led_hc595.py        # 74HC595 driver robustness + protocol (17 tests)
-│   └── test_servo.py            # Servo + BarrierServo + MultiServo (29 tests)
+│   └── test_led_hc595.py        # HC595 driver robustness + protocol (16 tests)
 ├── logs/
 │   └── app.log                  # RotatingFileHandler (2MB x 5 backup)
 ├── requirements.txt
@@ -219,29 +219,12 @@ Neu mua phai module CC, set `false` trong config.
 | `debug` | enabled, test_images, fps | Debug mode: anh test thay camera |
 | `direction` | line_a_y, line_b_y, min_contour_area | Virtual lines cho huong di |
 
-## Pattern modules - subdir per module + abstract base
-
-Moi module trong `modules/` la 1 subdir voi:
-- `base.py`: abstract base class (ABC) - hop dong API
-- 1+ file concrete impl ke thua base
-- `__init__.py`: re-export public API
-- `CLAUDE.md`: huong dan rieng cho module
-
-Mo rong = them file ke thua base, KHONG sua impl cu. Vi du them driver LED moi:
-```python
-# modules/led_7_segment/max7219_display.py
-from modules.led_7_segment.base import BaseLEDDisplay
-class MAX7219Display(BaseLEDDisplay): ...
-```
-
 ## Quy uoc code
 
 - Ngon ngu: Python 3.11+
 - Coding style: PEP 8
 - Tat ca module co the chay doc lap de test (`if __name__ == "__main__"`)
-- Thread-safe: dung `threading.Lock`/`RLock` khi doc/ghi shared state
-- Public method cua hardware module KHONG raise - tra `bool`/`None` + log
-- Idempotent cleanup, ho tro context manager (`with ... as x:`)
+- Thread-safe: dung `threading.Lock` khi doc/ghi CSV tu nhieu thread
 - Logging: dung module `logging` cua Python, ghi vao `logs/app.log`
 - Config: doc tu `config/config.yaml` bang PyYAML
 - Khong dung SQLite, chi dung CSV voi module `csv` cua Python
