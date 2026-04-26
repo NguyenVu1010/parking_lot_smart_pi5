@@ -14,9 +14,11 @@ Dung khi:
 
 from modules.plate_scanner.base import BasePlateScanner, ScanResult
 from modules.plate_scanner.on_demand_scanner import OnDemandPlateScanner
+from modules.plate_scanner.ir_trigger import IRTriggerHandler
 
 __all__ = [
     "BasePlateScanner",
     "ScanResult",
     "OnDemandPlateScanner",
+    "IRTriggerHandler",
 ]

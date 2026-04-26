@@ -32,6 +32,12 @@ parking:
 gate:
   continuous_detection: true   # true = GatePipeline auto detect motion; false = chi trigger qua scanner
   default_action: "IN"         # action mac dinh khi scanner log: "IN" | "OUT"
+  ir_sensor:
+    enabled: false             # true = enable IR sensor trigger flow
+    pin: 17                    # BCM GPIO IR OUT (BOARD pin 11)
+    invert: false              # FC-51 default: false. true neu module logic nguoc
+    bounce_time: 0.02          # debounce time (giay)
+    cooldown: 3.0              # giay min giua 2 trigger lien tiep (debounce mem)
 
 detection:
   motion_threshold: 5000

@@ -48,7 +48,8 @@ def get_recent_plates(limit=20):
 
 def create_web_app(db, cam_gate=None, cam_overview=None,
                    servo=None, config=None, gate_pipeline=None,
-                   recognizer=None, scanner=None):
+                   recognizer=None, scanner=None,
+                   ir_sensor=None, ir_handler=None):
     """Factory tao Flask app voi references den shared components.
 
     Args:
@@ -94,6 +95,9 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
             "mode": mode,
             "gate_camera": cam_gate is not None,
             "overview_camera": cam_overview is not None,
+            "scanner_ready": scanner is not None and scanner.is_available(),
+            "ir_sensor_enabled": ir_sensor is not None,
+            "ir_sensor_available": ir_sensor is not None and ir_sensor.is_available(),
         })
 
     # ----- API: Parking Spots -----
@@ -250,6 +254,50 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
             "confidence": round(confidence, 2) if confidence else 0,
             "frame": frame_b64,
             "plate_image": plate_b64,
+        })
+
+    # ----- API: IR Sensor + Manual Trigger -----
+
+    @app.route("/api/ir/status")
+    def api_ir_status():
+        """Trang thai IR sensor + thong ke handler."""
+        return jsonify({
+            "enabled": ir_sensor is not None,
+            "available": ir_sensor is not None and ir_sensor.is_available(),
+            "triggered_now": ir_sensor.is_triggered() if ir_sensor is not None else False,
+            "pin": ir_sensor.pin if ir_sensor is not None else None,
+            "stats": ir_handler.stats if ir_handler is not None else None,
+        })
+
+    @app.route("/api/ir/trigger", methods=["POST"])
+    def api_ir_trigger_manual():
+        """Manually trigger IR handler flow tu web (test khi khong co IR vat ly).
+
+        Goi same handler nhu IR sensor activated -> scan + check whitelist + open barrier.
+        Respect cooldown.
+        """
+        if ir_handler is None:
+            return jsonify({"success": False, "error": "IR handler not configured"}), 503
+        summary = ir_handler.trigger(source="manual_web")
+        if summary is None:
+            return jsonify({
+                "success": False,
+                "error": "cooldown",
+                "message": "Trigger bi bo qua boi cooldown - thu lai sau",
+            }), 429
+        # Cap nhat recent plates list
+        if summary.get("plate"):
+            add_recent_plate(summary["plate"], summary.get("confidence", 0))
+        return jsonify({
+            "success": True,
+            "plate_number": summary.get("plate"),
+            "confidence": round(summary.get("confidence", 0), 2),
+            "allowed": summary.get("allowed", False),
+            "opened": summary.get("opened", False),
+            "logged": summary.get("logged", False),
+            "error": summary.get("error"),
+            "frame": summary.get("frame_b64"),
+            "plate_image": summary.get("plate_b64"),
         })
 
     @app.route("/api/plate/recent")

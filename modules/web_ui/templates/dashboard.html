@@ -12,6 +12,7 @@
 <header>
     <h1>PLsm - Bai do xe thong minh</h1>
     <div class="header-controls">
+        <span id="health-dot" class="health-dot" title="Trang thai he thong"></span>
         <span id="mode-label" class="badge">--</span>
         <button id="btn-mode" onclick="toggleMode()">Doi che do</button>
     </div>
@@ -31,71 +32,68 @@
         <div class="card-value" id="active-count">--</div>
         <div class="card-label">Xe trong bai</div>
     </div>
+    <div class="card card-ir" id="card-ir">
+        <div class="card-value">
+            <span id="ir-dot" class="ir-dot"></span>
+            <span id="ir-status-text">--</span>
+        </div>
+        <div class="card-label">IR sensor / Scanner</div>
+    </div>
 </section>
 
 <!-- Main Grid -->
 <div class="main-grid">
 
-    <!-- Camera Feeds -->
+    <!-- Gate Trigger - Plate Detection (combined) -->
+    <section class="panel gate-trigger">
+        <h2>Cong vao - Trigger nhan dien
+            <span class="actions">
+                <button class="btn-trigger" onclick="triggerIR()" title="Goi handler nhu IR sensor active (test khi khong co IR)">
+                    <span class="dot-trigger"></span> Trigger
+                </button>
+                <button class="btn-scan" onclick="scanPlate()" title="Chi scan, khong qua handler/whitelist">Scan only</button>
+                <label class="toggle-detect">
+                    <input type="checkbox" id="chk-autoscan" onchange="toggleAutoScan()">
+                    Tu dong (3s)
+                </label>
+            </span>
+        </h2>
+        <div class="trigger-result" id="trigger-result">
+            <div class="trigger-frame">
+                <img id="scan-frame-img" alt="Chua co frame">
+                <div class="trigger-overlay" id="trigger-overlay"></div>
+            </div>
+            <div class="trigger-info">
+                <div class="trigger-plate-row">
+                    <div class="scan-plate-img"><img id="scan-plate-img" alt=""></div>
+                    <div>
+                        <div id="scan-plate-text" class="scan-plate-text">--</div>
+                        <div id="scan-conf" class="scan-conf"></div>
+                    </div>
+                </div>
+                <div class="trigger-meta" id="trigger-meta"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Camera Live Feeds -->
     <section class="panel cameras">
-        <h2>Camera
+        <h2>Camera live
             <label class="toggle-detect">
                 <input type="checkbox" id="chk-detect" onchange="toggleDetect()">
-                Nhan dien bien so
+                Overlay nhan dien
             </label>
         </h2>
         <div class="camera-grid">
             <div class="camera-box">
                 <h3>Camera cong</h3>
                 <img id="cam-gate" src="/video/gate" alt="Gate camera"
-                     onerror="this.alt='Camera cong: khong kha dung'">
+                     onerror="this.alt='Camera cong: khong kha dung'; this.style.display='none'">
             </div>
             <div class="camera-box">
                 <h3>Camera toan canh</h3>
                 <img id="cam-overview" src="/video/overview" alt="Overview camera"
-                     onerror="this.alt='Camera toan canh: khong kha dung'">
-            </div>
-        </div>
-    </section>
-
-    <!-- Plate Detection -->
-    <section class="panel plates-section">
-        <h2>Nhan dien bien so
-            <button class="btn-scan" onclick="scanPlate()">Scan</button>
-            <label class="toggle-detect">
-                <input type="checkbox" id="chk-autoscan" onchange="toggleAutoScan()">
-                Tu dong (3s)
-            </label>
-        </h2>
-        <div class="plates-layout">
-            <!-- Scan Result -->
-            <div class="scan-result" id="scan-result">
-                <div class="scan-frame">
-                    <img id="scan-frame-img" alt="Chua scan">
-                </div>
-                <div class="scan-info">
-                    <div class="scan-plate-img">
-                        <img id="scan-plate-img" alt="">
-                    </div>
-                    <div id="scan-plate-text" class="scan-plate-text">--</div>
-                    <div id="scan-conf" class="scan-conf"></div>
-                </div>
-            </div>
-            <!-- Recent Plates List -->
-            <div class="recent-plates">
-                <h3>Bien so da doc</h3>
-                <div class="table-wrap">
-                    <table>
-                        <thead>
-                            <tr>
-                                <th>Thoi gian</th>
-                                <th>Bien so</th>
-                                <th>Conf</th>
-                            </tr>
-                        </thead>
-                        <tbody id="plates-body"></tbody>
-                    </table>
-                </div>
+                     onerror="this.alt='Camera toan canh: khong kha dung'; this.style.display='none'">
             </div>
         </div>
     </section>
@@ -108,10 +106,24 @@
 
     <!-- Barrier Control -->
     <section class="panel barrier">
-        <h2>Dieu khien barrier</h2>
+        <h2>Dieu khien barrier (manual)</h2>
         <div class="barrier-buttons">
             <button class="btn-open" onclick="barrierOpen()">Mo barrier</button>
             <button class="btn-close" onclick="barrierClose()">Dong barrier</button>
+        </div>
+        <div class="hint">Trong workflow chuan, IR sensor + plate scan se tu mo. Manual chi dung khi can override.</div>
+    </section>
+
+    <!-- Recent Plates -->
+    <section class="panel recent-plates">
+        <h2>Bien so da doc gan day</h2>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr><th>Thoi gian</th><th>Bien so</th><th>Conf</th></tr>
+                </thead>
+                <tbody id="plates-body"></tbody>
+            </table>
         </div>
     </section>
 
@@ -121,11 +133,7 @@
         <div class="table-wrap">
             <table id="log-table">
                 <thead>
-                    <tr>
-                        <th>Thoi gian</th>
-                        <th>Bien so</th>
-                        <th>Hanh dong</th>
-                    </tr>
+                    <tr><th>Thoi gian</th><th>Bien so</th><th>Hanh dong</th></tr>
                 </thead>
                 <tbody id="log-body"></tbody>
             </table>
@@ -143,11 +151,7 @@
         <div class="table-wrap">
             <table id="wl-table">
                 <thead>
-                    <tr>
-                        <th>Bien so</th>
-                        <th>Chu xe</th>
-                        <th></th>
-                    </tr>
+                    <tr><th>Bien so</th><th>Chu xe</th><th></th></tr>
                 </thead>
                 <tbody id="wl-body"></tbody>
             </table>

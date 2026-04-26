@@ -58,6 +58,27 @@ header h1 { font-size: 1.2rem; font-weight: 600; }
 .card-label { font-size: 0.85rem; color: var(--text-dim); margin-top: 4px; }
 .card-free .card-value { color: var(--green); }
 .card-active .card-value { color: var(--orange); }
+.card-ir .card-value { font-size: 1.1rem; line-height: 1.5; padding-top: 12px; }
+
+/* Health/IR dots */
+.health-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--text-dim); display: inline-block;
+}
+.health-dot.ok { background: var(--green); box-shadow: 0 0 8px var(--green); }
+.health-dot.warn { background: var(--orange); }
+.health-dot.err { background: var(--red); }
+.ir-dot {
+    width: 12px; height: 12px; border-radius: 50%;
+    background: var(--text-dim); display: inline-block; margin-right: 6px;
+}
+.ir-dot.live { background: var(--green); animation: pulse 1.4s infinite; }
+.ir-dot.triggered { background: var(--red); box-shadow: 0 0 12px var(--red); }
+.ir-dot.disabled { background: var(--text-dim); }
+@keyframes pulse {
+    0%,100% { opacity: 1; }
+    50% { opacity: 0.45; }
+}
 
 /* Main Grid */
 .main-grid {
@@ -182,24 +203,83 @@ button { cursor: pointer; }
 }
 #btn-mode:hover { background: var(--border); }
 
-/* Plate Detection Section */
-.plates-section { grid-column: 1 / -1; }
-.plates-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+/* Gate Trigger Section (combined plate detect + manual trigger) */
+.gate-trigger { grid-column: 1 / -1; }
+.gate-trigger h2 { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.gate-trigger h2 .actions { display: flex; align-items: center; gap: 8px; }
 
-.scan-result { display: flex; flex-direction: column; gap: 12px; }
-.scan-frame img {
+.btn-trigger {
+    padding: 8px 18px;
+    border: none;
+    border-radius: 6px;
+    background: var(--blue);
+    color: #fff;
+    font-weight: 600;
+    font-size: 0.9rem;
+    display: inline-flex; align-items: center; gap: 8px;
+    transition: opacity 0.15s, transform 0.05s;
+}
+.btn-trigger:hover { opacity: 0.85; }
+.btn-trigger:active { transform: scale(0.98); }
+.btn-trigger:disabled { background: var(--text-dim); cursor: not-allowed; opacity: 0.5; }
+.btn-trigger .dot-trigger {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: #fff; display: inline-block;
+}
+
+.trigger-result {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr;
+    gap: 16px;
+    min-height: 220px;
+}
+.trigger-frame { position: relative; }
+.trigger-frame img {
     width: 100%;
     border-radius: 6px;
     background: #000;
-    min-height: 150px;
+    min-height: 220px;
     object-fit: contain;
 }
-.scan-info { display: flex; align-items: center; gap: 12px; }
+.trigger-overlay {
+    position: absolute; top: 8px; left: 8px;
+    padding: 4px 10px;
+    background: rgba(0,0,0,0.6);
+    border-radius: 4px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    pointer-events: none;
+    transition: background 0.3s;
+}
+.trigger-overlay.allowed { background: rgba(0,200,83,0.8); }
+.trigger-overlay.denied { background: rgba(255,23,68,0.8); }
+.trigger-overlay.cooldown { background: rgba(255,145,0,0.8); }
+.trigger-overlay.empty { display: none; }
+
+.trigger-info { display: flex; flex-direction: column; gap: 12px; }
+.trigger-plate-row { display: flex; align-items: center; gap: 12px; }
+.trigger-meta {
+    font-size: 0.82rem;
+    color: var(--text-dim);
+    line-height: 1.6;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+}
+.trigger-meta .row { display: flex; justify-content: space-between; gap: 12px; }
+.trigger-meta .row span:last-child { color: var(--text); font-weight: 600; }
+
+.recent-plates { /* now standalone panel */ }
+.recent-plates h2 { font-size: 1rem; margin-bottom: 12px; color: var(--text-dim); font-weight: 500; }
+
+.hint { font-size: 0.78rem; color: var(--text-dim); margin-top: 8px; font-style: italic; }
+.scan-plate-img { min-width: 80px; }
 .scan-plate-img img {
     height: 50px;
     border-radius: 4px;
     border: 2px solid var(--green);
     background: #000;
+    max-width: 200px;
+    object-fit: contain;
 }
 .scan-plate-text {
     font-size: 1.6rem;

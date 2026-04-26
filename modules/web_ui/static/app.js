@@ -16,7 +16,11 @@ async function api(url, opts) {
 
 async function fetchStatus() {
     const d = await api("/api/status");
-    if (!d) return;
+    const healthDot = document.getElementById("health-dot");
+    if (!d) {
+        if (healthDot) healthDot.className = "health-dot err";
+        return;
+    }
     document.getElementById("free-count").textContent = d.free_spots;
     document.getElementById("total-count").textContent = d.total_spots;
     document.getElementById("active-count").textContent = d.active_vehicles;
@@ -24,6 +28,38 @@ async function fetchStatus() {
     const label = document.getElementById("mode-label");
     label.textContent = d.mode === "whitelist" ? "Whitelist" : "Cho tat ca";
     label.className = "badge" + (d.mode === "whitelist" ? " whitelist" : "");
+
+    // Overall health: scanner ready + (IR available OR IR disabled)
+    if (healthDot) {
+        const ok = d.scanner_ready && (d.ir_sensor_available || !d.ir_sensor_enabled);
+        healthDot.className = "health-dot " + (ok ? "ok" : (d.scanner_ready ? "warn" : "err"));
+        healthDot.title = `Scanner: ${d.scanner_ready ? "OK" : "OFF"} | IR: ${d.ir_sensor_enabled ? (d.ir_sensor_available ? "live" : "stub") : "disabled"}`;
+    }
+
+    // Trigger button enable/disable based on handler availability
+    const btnTrig = document.querySelector(".btn-trigger");
+    if (btnTrig) btnTrig.disabled = !d.ir_sensor_enabled;
+}
+
+async function fetchIRStatus() {
+    const d = await api("/api/ir/status");
+    const dot = document.getElementById("ir-dot");
+    const text = document.getElementById("ir-status-text");
+    if (!d || !dot || !text) return;
+    if (!d.enabled) {
+        dot.className = "ir-dot disabled";
+        text.textContent = "Disabled";
+    } else if (!d.available) {
+        dot.className = "ir-dot disabled";
+        text.textContent = "Stub mode";
+    } else if (d.triggered_now) {
+        dot.className = "ir-dot triggered";
+        text.textContent = "TRIGGERED";
+    } else {
+        dot.className = "ir-dot live";
+        const stats = d.stats || {};
+        text.textContent = `Idle (${stats.opened || 0} opened / ${stats.triggers || 0})`;
+    }
 }
 
 // ===== Parking Spots Grid =====
@@ -154,43 +190,103 @@ async function toggleMode() {
 
 let _autoScanTimer = null;
 
-async function scanPlate() {
-    const res = await api("/api/plate/scan", {method: "POST"});
-    if (!res) return;
-
-    // Show annotated frame
+function _renderScanResult(res, opts) {
+    opts = opts || {};
     const frameImg = document.getElementById("scan-frame-img");
+    const plateImg = document.getElementById("scan-plate-img");
+    const plateText = document.getElementById("scan-plate-text");
+    const confText = document.getElementById("scan-conf");
+    const overlay = document.getElementById("trigger-overlay");
+    const meta = document.getElementById("trigger-meta");
+
     if (res.frame) {
         frameImg.src = "data:image/jpeg;base64," + res.frame;
         frameImg.alt = "Scan result";
     }
+    if (res.plate_image) {
+        plateImg.src = "data:image/jpeg;base64," + res.plate_image;
+    } else {
+        plateImg.removeAttribute("src");
+    }
 
-    // Show plate info
-    const plateImg = document.getElementById("scan-plate-img");
-    const plateText = document.getElementById("scan-plate-text");
-    const confText = document.getElementById("scan-conf");
-
-    if (res.detected && res.plate_number) {
-        if (res.plate_image) {
-            plateImg.src = "data:image/jpeg;base64," + res.plate_image;
-        }
+    if (res.plate_number) {
         plateText.textContent = res.plate_number;
         plateText.style.color = "var(--green)";
-        confText.textContent = (res.confidence * 100).toFixed(0) + "%";
-    } else if (res.detected) {
-        plateText.textContent = "Phat hien bien - chua doc duoc";
-        plateText.style.color = "var(--orange)";
-        confText.textContent = "";
-        if (res.plate_image) {
-            plateImg.src = "data:image/jpeg;base64," + res.plate_image;
-        }
+        confText.textContent = (res.confidence * 100).toFixed(0) + "% confidence";
     } else {
-        plateText.textContent = "Khong phat hien bien so";
+        plateText.textContent = res.error === "cooldown" ? "(cooldown)" : "Khong phat hien bien so";
         plateText.style.color = "var(--text-dim)";
         confText.textContent = "";
     }
 
+    // Overlay status (chỉ cho trigger flow)
+    if (opts.isTrigger) {
+        let cls = "empty", label = "";
+        if (res.error === "cooldown") {
+            cls = "cooldown"; label = "COOLDOWN - thu lai sau";
+        } else if (res.allowed && res.opened) {
+            cls = "allowed"; label = "✓ ALLOWED - barrier opened";
+        } else if (res.allowed) {
+            cls = "allowed"; label = "✓ ALLOWED";
+        } else if (res.plate_number) {
+            cls = "denied"; label = "✗ DENIED - khong trong whitelist";
+        } else if (res.error) {
+            cls = "denied"; label = res.error;
+        }
+        overlay.className = "trigger-overlay " + cls;
+        overlay.textContent = label;
+
+        const rows = [
+            ["Source", opts.source || "trigger"],
+            ["Allowed", res.allowed ? "Yes" : "No"],
+            ["Barrier", res.opened ? "Opened" : "Not opened"],
+            ["DB log", res.logged ? "Saved" : "Skip"],
+        ];
+        meta.innerHTML = "";
+        for (const [k, v] of rows) {
+            const div = document.createElement("div");
+            div.className = "row";
+            const left = document.createElement("span"); left.textContent = k;
+            const right = document.createElement("span"); right.textContent = v;
+            div.appendChild(left); div.appendChild(right);
+            meta.appendChild(div);
+        }
+    } else {
+        overlay.className = "trigger-overlay empty";
+        meta.innerHTML = "";
+    }
+
     fetchRecentPlates();
+    fetchLog();
+    fetchIRStatus();
+}
+
+async function scanPlate() {
+    const res = await api("/api/plate/scan", {method: "POST"});
+    if (!res) return;
+    _renderScanResult(res, {isTrigger: false});
+}
+
+async function triggerIR() {
+    const btn = document.querySelector(".btn-trigger");
+    if (btn) { btn.disabled = true; btn.textContent = "..."; }
+    try {
+        const res = await fetch("/api/ir/trigger", {method: "POST"});
+        const data = await res.json();
+        if (res.status === 429) {
+            // Cooldown
+            data.error = "cooldown";
+            data.success = false;
+        }
+        _renderScanResult(data, {isTrigger: true, source: "manual_web"});
+    } catch (e) {
+        console.error("Trigger fail:", e);
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<span class="dot-trigger"></span> Trigger';
+        }
+    }
 }
 
 async function fetchRecentPlates() {
@@ -233,11 +329,13 @@ function toggleDetect() {
 // ===== Init & Polling =====
 
 fetchStatus();
+fetchIRStatus();
 fetchSpots();
 fetchLog();
 fetchVehicles();
 fetchRecentPlates();
 
 setInterval(fetchStatus, 2000);
+setInterval(fetchIRStatus, 1500);    // poll IR nhanh hon de thay realtime "TRIGGERED"
 setInterval(fetchSpots, 2000);
 setInterval(fetchLog, 5000);

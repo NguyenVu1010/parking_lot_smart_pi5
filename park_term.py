@@ -15,8 +15,9 @@ from modules.camera_manager import USBCamera, MockCamera
 from modules.direction_detector import MOG2DirectionDetector
 from modules.led_7_segment import HC595Display
 from modules.parking_detector import EdgeParkingDetector, BaseParkingDetector
+from modules.gate_cluster import IRSensor
 from modules.plate_recognition import create_recognizer
-from modules.plate_scanner import OnDemandPlateScanner
+from modules.plate_scanner import IRTriggerHandler, OnDemandPlateScanner
 from modules.servo_controller import BarrierServo
 from modules.web_ui import create_web_app
 
@@ -167,6 +168,8 @@ class ParkTerm:
         self._scanner = None
         self._recognizer = None
         self._default_action = "IN"
+        self._ir_sensor = None
+        self._ir_handler = None
 
     # ------------------------------------------------------------------
     # Config & Logging
@@ -316,6 +319,46 @@ class ParkTerm:
         else:
             self._scanner = None
 
+        # IR sensor + handler (xe vao tam -> trigger scan -> mo barrier)
+        ir_cfg = gate_cfg.get("ir_sensor", {})
+        if ir_cfg.get("enabled", False) and self._scanner is not None:
+            try:
+                self._ir_sensor = IRSensor(
+                    pin=int(ir_cfg.get("pin", 17)),
+                    invert=bool(ir_cfg.get("invert", False)),
+                    bounce_time=float(ir_cfg.get("bounce_time", 0.02)),
+                )
+                self._ir_handler = IRTriggerHandler(
+                    scanner=self._scanner,
+                    barrier=self._servo,
+                    db=self._db,
+                    mode=cfg["parking"]["mode"],
+                    action=self._default_action,
+                    cooldown=float(ir_cfg.get("cooldown", 3.0)),
+                )
+                if self._ir_sensor.is_available():
+                    self._ir_sensor.when_triggered(self._ir_handler)
+                    self._logger.info(
+                        "IRSensor wired: pin=%d cooldown=%.1fs mode=%s action=%s",
+                        self._ir_sensor.pin, self._ir_handler._cooldown,
+                        self._ir_handler._mode, self._ir_handler._action,
+                    )
+                else:
+                    self._logger.warning(
+                        "IRSensor pin=%d STUB MODE (gpiozero unavailable). "
+                        "Handler co the goi qua /api/ir/trigger de test luong.",
+                        self._ir_sensor.pin,
+                    )
+            except Exception as e:
+                self._logger.error("IRSensor init fail: %s", e)
+                self._ir_sensor = None
+                self._ir_handler = None
+        elif ir_cfg.get("enabled", False):
+            self._logger.warning(
+                "IRSensor enabled trong config nhung scanner=None "
+                "(thieu camera hoac recognizer)"
+            )
+
         # Gate pipeline continuous (MOG2 motion detect): chi init neu enabled
         continuous = gate_cfg.get("continuous_detection", True)
         if self._cam_gate and continuous:
@@ -371,6 +414,8 @@ class ParkTerm:
                 gate_pipeline=self._gate_pipeline,
                 recognizer=self._recognizer,
                 scanner=self._scanner,
+                ir_sensor=self._ir_sensor,
+                ir_handler=self._ir_handler,
             )
             self._web_host = web_cfg.get("host", "0.0.0.0")
             self._web_port = web_cfg.get("port", 5000)
@@ -385,6 +430,8 @@ class ParkTerm:
 
     def _cleanup(self):
         self._logger.info("Dang don dep...")
+        if self._ir_sensor:
+            self._ir_sensor.cleanup()
         if self._cam_gate:
             self._cam_gate.release()
         if self._cam_overview:
