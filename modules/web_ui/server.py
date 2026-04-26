@@ -48,7 +48,7 @@ def get_recent_plates(limit=20):
 
 def create_web_app(db, cam_gate=None, cam_overview=None,
                    servo=None, config=None, gate_pipeline=None,
-                   recognizer=None):
+                   recognizer=None, scanner=None):
     """Factory tao Flask app voi references den shared components.
 
     Args:
@@ -184,6 +184,24 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
 
     @app.route("/api/plate/scan", methods=["POST"])
     def api_plate_scan():
+        # Uu tien scanner moi (gop camera + recognizer + DB log).
+        # Fallback contour+recognizer cho backward-compat neu scanner=None.
+        if scanner is not None:
+            # Optional query params: ?action=IN|OUT&log=true|false
+            action = request.args.get("action", "IN").upper()
+            if action not in ("IN", "OUT"):
+                action = "IN"
+            log_to_db = request.args.get("log", "true").lower() != "false"
+            result = scanner.scan_now(action=action, log_to_db=log_to_db)
+            if result.plate_number:
+                add_recent_plate(result.plate_number, result.confidence)
+                logger.info("Web scan: %s (%.2f) action=%s logged=%s",
+                            result.plate_number, result.confidence,
+                            action, result.extra.get("logged"))
+            status = 200 if result.success else 503
+            return jsonify(result.to_dict()), status
+
+        # ---- Fallback path (scanner chua wire) ----
         if cam_gate is None:
             return jsonify({"success": False, "error": "Camera gate disabled"}), 503
         if recognizer is None:
@@ -206,7 +224,7 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
             plate_img, (x, y, w, h) = detect_result
             cv2.rectangle(annotated, (x, y), (x + w, y + h), (0, 255, 0), 3)
 
-            ocr_result = recognizer._read_plate(plate_img)
+            ocr_result = recognizer.read_plate(plate_img)
             if ocr_result:
                 plate_number, confidence = ocr_result
                 cv2.putText(annotated, f"{plate_number} ({confidence:.0%})",

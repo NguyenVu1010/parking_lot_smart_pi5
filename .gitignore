@@ -48,6 +48,10 @@ logs/
 
 data/*
 !data/.gitkeep
+!data/models/
+data/models/*
+!data/models/LP_detector_nano_61.pt
+!data/models/LP_ocr_nano_62.pt
 
 database/*
 !database/schema.sql

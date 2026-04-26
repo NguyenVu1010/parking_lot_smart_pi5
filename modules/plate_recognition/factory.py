@@ -5,6 +5,7 @@ import logging
 from modules.plate_recognition.base import BasePlateRecognizer
 from modules.plate_recognition.tesseract_recognizer import TesseractRecognizer
 from modules.plate_recognition.onnx_recognizer import ONNXRecognizer
+from modules.plate_recognition.yolov5_recognizer import Yolov5Recognizer
 
 logger = logging.getLogger(__name__)
 
@@ -13,7 +14,7 @@ def create_recognizer(backend: str = "tesseract", **kwargs) -> BasePlateRecogniz
     """Tao recognizer theo backend name.
 
     Args:
-        backend: "tesseract" hoac "onnx"
+        backend: "tesseract", "onnx", hoac "yolov5"
         **kwargs: truyen vao constructor cua backend
 
     Returns:
@@ -25,6 +26,7 @@ def create_recognizer(backend: str = "tesseract", **kwargs) -> BasePlateRecogniz
     backends = {
         "tesseract": TesseractRecognizer,
         "onnx": ONNXRecognizer,
+        "yolov5": Yolov5Recognizer,
     }
 
     if backend not in backends:
