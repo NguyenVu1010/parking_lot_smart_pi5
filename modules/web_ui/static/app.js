@@ -472,6 +472,111 @@ function toggleDetect() {
     img.src = chk.checked ? "/video/gate/detect" : "/video/gate";
 }
 
+// ===== Tab switching =====
+
+function switchTab(name) {
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+    document.querySelectorAll(".tab-pane").forEach(p => p.classList.toggle("active", p.id === "tab-" + name));
+    // Lazy refresh per tab
+    if (name === "logs") { fetchLog(); fetchRecentPlates(); }
+    else if (name === "vehicles") { fetchVehicles(); }
+    else if (name === "settings") { fetchStoreStatus(); }
+}
+
+// ===== Store / Retention =====
+
+async function fetchStoreStatus() {
+    const d = await api("/api/store/status");
+    if (!d) return;
+    const grid = document.getElementById("store-stats");
+    grid.innerHTML = "";
+    const stats = [
+        ["Log entries", d.log_count],
+        ["Whitelist", d.vehicles_count],
+        ["Plate images", d.plates_count],
+        ["Plates size", d.plates_size_mb + " MB"],
+        ["Retention", d.retention_enabled ? "Enabled" : "Disabled"],
+    ];
+    for (const [label, value] of stats) {
+        const div = document.createElement("div");
+        div.className = "store-stat";
+        const v = document.createElement("div"); v.className = "v"; v.textContent = value;
+        const l = document.createElement("div"); l.className = "l"; l.textContent = label;
+        div.appendChild(v); div.appendChild(l);
+        grid.appendChild(div);
+    }
+
+    const info = document.getElementById("retention-info");
+    if (!d.retention_enabled) {
+        info.innerHTML = '<div class="hint">Retention scheduler disabled. Enable trong config.yaml: <code>retention.enabled: true</code></div>';
+    } else {
+        const s = d.retention_stats || {};
+        info.innerHTML = `
+            <div class="row"><span>Keep days</span><span>${s.keep_days || "?"}</span></div>
+            <div class="row"><span>Interval</span><span>${s.interval_hours || "?"} hours</span></div>
+            <div class="row"><span>Last run</span><span>${s.last_run || "(never)"}</span></div>
+            <div class="row"><span>Last log removed</span><span>${s.last_log_removed ?? 0}</span></div>
+            <div class="row"><span>Last plates removed</span><span>${s.last_plates_removed ?? 0}</span></div>
+        `;
+    }
+}
+
+async function clearStore() {
+    const target = document.getElementById("clear-target").value;
+    const daysInput = document.getElementById("clear-days").value.trim();
+    const older_than_days = daysInput === "" ? null : parseInt(daysInput);
+    const result = document.getElementById("clear-result");
+
+    let msg = `Xoa ${target}`;
+    if (older_than_days) msg += ` cu hon ${older_than_days} ngay`;
+    else msg += " (TOAN BO)";
+    if (target === "vehicles" || (target === "all" && !older_than_days)) {
+        if (!confirm(msg + " - khong the undo. Tiep tuc?")) return;
+    }
+
+    result.className = "clear-result";
+    result.textContent = "Dang xoa...";
+    result.style.display = "block";
+
+    try {
+        const res = await fetch("/api/store/clear", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({target, older_than_days}),
+        });
+        const data = await res.json();
+        if (data.success) {
+            const removed = [];
+            if (data.log_removed != null) removed.push(`log: ${data.log_removed}`);
+            if (data.plates_removed != null) removed.push(`plates: ${data.plates_removed}`);
+            if (data.spots_reset != null) removed.push(`spots reset: ${data.spots_reset}`);
+            if (data.vehicles_removed != null) removed.push(`vehicles: ${data.vehicles_removed}`);
+            result.className = "clear-result success";
+            result.textContent = `Da xoa - ${removed.join(", ")}`;
+            fetchStoreStatus();
+            if (target === "log" || target === "all") fetchLog();
+            if (target === "vehicles") fetchVehicles();
+        } else {
+            result.className = "clear-result err";
+            result.textContent = "Loi: " + data.error;
+        }
+    } catch (e) {
+        result.className = "clear-result err";
+        result.textContent = "Exception: " + e;
+    }
+}
+
+async function runRetentionNow() {
+    const data = await api("/api/store/retention/run", {method: "POST"});
+    if (!data) return;
+    if (data.success) {
+        alert(`Retention OK: ${data.log_removed} log + ${data.plates_removed} plates xoa (kept ${data.keep_days} days)`);
+        fetchStoreStatus();
+    } else {
+        alert("Loi: " + data.error);
+    }
+}
+
 // ===== Init & Polling =====
 
 fetchStatus();

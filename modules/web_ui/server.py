@@ -49,7 +49,8 @@ def get_recent_plates(limit=20):
 def create_web_app(db, cam_gate=None, cam_overview=None,
                    servo=None, config=None, gate_pipeline=None,
                    recognizer=None, scanner=None,
-                   ir_sensor=None, ir_handler=None):
+                   ir_sensor=None, ir_handler=None,
+                   retention=None, plates_dir=None):
     """Factory tao Flask app voi references den shared components.
 
     Args:
@@ -365,6 +366,89 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
     def api_plate_recent():
         limit = request.args.get("limit", 20, type=int)
         return jsonify(get_recent_plates(limit))
+
+    # ----- API: Store management (clear log/plates + retention scheduler) -----
+
+    @app.route("/api/store/status")
+    def api_store_status():
+        """Trang thai retention + so luong record + plate images."""
+        log_count = len(db.get_log(limit=10**9))
+        vehicles_count = len(db.get_all_vehicles())
+        plates_count = 0
+        plates_size_mb = 0.0
+        if plates_dir and os.path.isdir(plates_dir):
+            for f in os.listdir(plates_dir):
+                fp = os.path.join(plates_dir, f)
+                if os.path.isfile(fp):
+                    plates_count += 1
+                    try:
+                        plates_size_mb += os.path.getsize(fp) / (1024 * 1024)
+                    except OSError:
+                        pass
+        return jsonify({
+            "log_count": log_count,
+            "vehicles_count": vehicles_count,
+            "plates_count": plates_count,
+            "plates_size_mb": round(plates_size_mb, 2),
+            "retention_enabled": retention is not None,
+            "retention_stats": retention.stats() if retention is not None else None,
+        })
+
+    @app.route("/api/store/clear", methods=["POST"])
+    def api_store_clear():
+        """Manual clear store. Body JSON: {target: "log|plates|spots|vehicles|all", older_than_days: int|null}.
+
+        - target=log: xoa parking_log.csv
+        - target=plates: xoa anh trong plates_dir
+        - target=spots: reset spots ve trang thai trong (is_occupied='0')
+        - target=vehicles: xoa whitelist - DANGER
+        - target=all: log + plates + spots (KHONG xoa vehicles)
+        - older_than_days: null -> xoa SACH; >=1 -> chi xoa cu hon N ngay
+        """
+        data = request.get_json(silent=True) or {}
+        target = (data.get("target") or "").lower()
+        otd = data.get("older_than_days")
+        if otd is not None:
+            try:
+                otd = int(otd)
+                if otd < 1:
+                    return jsonify({"success": False, "error": "older_than_days phai >= 1"}), 400
+            except (TypeError, ValueError):
+                return jsonify({"success": False, "error": "older_than_days phai la int"}), 400
+
+        result = {"success": True, "target": target, "older_than_days": otd}
+        if target == "log":
+            result["log_removed"] = db.clear_log(older_than_days=otd)
+        elif target == "plates":
+            if not plates_dir:
+                return jsonify({"success": False, "error": "plates_dir not configured"}), 500
+            result["plates_removed"] = db.clear_plates_dir(plates_dir, older_than_days=otd)
+        elif target == "spots":
+            if otd is not None:
+                return jsonify({"success": False, "error": "spots reset khong support older_than_days"}), 400
+            result["spots_reset"] = db.reset_spots()
+        elif target == "vehicles":
+            if otd is not None:
+                return jsonify({"success": False, "error": "vehicles clear khong support older_than_days"}), 400
+            result["vehicles_removed"] = db.clear_vehicles()
+        elif target == "all":
+            result["log_removed"] = db.clear_log(older_than_days=otd)
+            if plates_dir:
+                result["plates_removed"] = db.clear_plates_dir(plates_dir, older_than_days=otd)
+            if otd is None:
+                result["spots_reset"] = db.reset_spots()
+        else:
+            return jsonify({"success": False, "error": f"Unknown target '{target}'. Choose log/plates/spots/vehicles/all"}), 400
+        logger.warning("store/clear: %s", result)
+        return jsonify(result)
+
+    @app.route("/api/store/retention/run", methods=["POST"])
+    def api_retention_run():
+        """Trigger retention scheduler chay 1 lan ngay (skip waiting interval)."""
+        if retention is None:
+            return jsonify({"success": False, "error": "retention disabled"}), 503
+        result = retention.run_once()
+        return jsonify({"success": True, **result})
 
     # ----- MJPEG Camera Streams -----
 

@@ -54,6 +54,11 @@ storage:
   plates_dir: "data/plates/"
   log_file: "logs/app.log"
 
+retention:
+  enabled: true               # true = chay auto retention scheduler
+  keep_days: 30               # giu N ngay log + anh, cu hon thi xoa
+  interval_hours: 24          # chu ky check (24h = daily)
+
 web:
   enabled: true
   host: "0.0.0.0"     # 0.0.0.0 = truy cap tu LAN

@@ -8,7 +8,6 @@
 </head>
 <body>
 
-<!-- Header -->
 <header>
     <h1>PLsm - Bai do xe thong minh</h1>
     <div class="header-controls">
@@ -18,13 +17,11 @@
     </div>
 </header>
 
-<!-- Warning banner (show khi recognizer fail load) -->
 <div id="recognizer-warn" class="warn-banner hidden">
     ⚠ <strong>Recognizer khong san sang</strong> - moi scan se tra "no_plate".
     Kiem tra: ban dung <code>venv/bin/python main.py</code> chua? Xem log <code>logs/app.log</code>.
 </div>
 
-<!-- Status Cards -->
 <section class="status-bar">
     <div class="card card-free">
         <div class="card-value" id="free-count">--</div>
@@ -47,25 +44,31 @@
     </div>
 </section>
 
-<!-- Main Grid -->
-<div class="main-grid">
+<!-- Tab nav -->
+<nav class="tab-nav">
+    <button class="tab-btn active" data-tab="live" onclick="switchTab('live')">Live</button>
+    <button class="tab-btn" data-tab="logs" onclick="switchTab('logs')">Lich su</button>
+    <button class="tab-btn" data-tab="vehicles" onclick="switchTab('vehicles')">Whitelist</button>
+    <button class="tab-btn" data-tab="settings" onclick="switchTab('settings')">Settings &amp; Store</button>
+</nav>
 
-    <!-- Gate Trigger - Plate Detection (combined) -->
+<!-- TAB: LIVE -->
+<div class="tab-pane active" id="tab-live">
     <section class="panel gate-trigger">
         <h2>Cong vao - Trigger nhan dien
             <span class="actions">
-                <button class="btn-trigger" onclick="triggerIR()" title="Goi handler nhu IR sensor active (test khi khong co IR)">
+                <button class="btn-trigger" onclick="triggerIR()" title="Goi handler nhu IR sensor active">
                     <span class="dot-trigger"></span> Trigger
                 </button>
                 <button class="btn-scan" onclick="scanPlate()" title="Chi scan, khong qua handler/whitelist">Scan only</button>
-                <button class="btn-debug" onclick="debugScan()" title="Debug: chup frame + show all YOLO bbox + OCR attempts">Debug</button>
+                <button class="btn-debug" onclick="debugScan()" title="Show all YOLO bbox + OCR attempts">Debug</button>
                 <label class="toggle-detect">
                     <input type="checkbox" id="chk-autoscan" onchange="toggleAutoScan()">
                     Tu dong (3s)
                 </label>
             </span>
         </h2>
-        <div class="trigger-result" id="trigger-result">
+        <div class="trigger-result">
             <div class="trigger-frame" id="scan-frame-wrap">
                 <img id="scan-frame-img" alt="">
                 <div class="trigger-placeholder" id="scan-placeholder">
@@ -87,7 +90,6 @@
         </div>
     </section>
 
-    <!-- Camera Live Feeds -->
     <section class="panel cameras">
         <h2>Camera live
             <label class="toggle-detect">
@@ -109,66 +111,95 @@
         </div>
     </section>
 
-    <!-- Parking Spots Grid -->
     <section class="panel spots">
         <h2>So do cho do</h2>
         <div id="spots-grid" class="spots-grid"></div>
     </section>
 
-    <!-- Barrier Control -->
     <section class="panel barrier">
         <h2>Dieu khien barrier (manual)</h2>
         <div class="barrier-buttons">
             <button class="btn-open" onclick="barrierOpen()">Mo barrier</button>
             <button class="btn-close" onclick="barrierClose()">Dong barrier</button>
         </div>
-        <div class="hint">Trong workflow chuan, IR sensor + plate scan se tu mo. Manual chi dung khi can override.</div>
+        <div class="hint">Workflow chuan: IR sensor + plate scan tu mo. Manual chi de override.</div>
     </section>
+</div>
 
-    <!-- Recent Plates -->
+<!-- TAB: LOGS -->
+<div class="tab-pane" id="tab-logs">
     <section class="panel recent-plates">
         <h2>Bien so da doc gan day</h2>
         <div class="table-wrap">
             <table>
-                <thead>
-                    <tr><th>Thoi gian</th><th>Bien so</th><th>Conf</th></tr>
-                </thead>
+                <thead><tr><th>Thoi gian</th><th>Bien so</th><th>Conf</th></tr></thead>
                 <tbody id="plates-body"></tbody>
             </table>
         </div>
     </section>
 
-    <!-- Parking Log -->
     <section class="panel log">
         <h2>Lich su vao/ra</h2>
         <div class="table-wrap">
             <table id="log-table">
-                <thead>
-                    <tr><th>Thoi gian</th><th>Bien so</th><th>Hanh dong</th></tr>
-                </thead>
+                <thead><tr><th>Thoi gian</th><th>Bien so</th><th>Hanh dong</th></tr></thead>
                 <tbody id="log-body"></tbody>
             </table>
         </div>
     </section>
+</div>
 
-    <!-- Whitelist -->
+<!-- TAB: WHITELIST -->
+<div class="tab-pane" id="tab-vehicles">
     <section class="panel whitelist">
-        <h2>Whitelist</h2>
+        <h2>Whitelist - Quan ly xe dang ky</h2>
         <form id="add-form" onsubmit="addVehicle(event)">
-            <input type="text" id="input-plate" placeholder="Bien so" required>
+            <input type="text" id="input-plate" placeholder="Bien so (vd 59A1-12345)" required>
             <input type="text" id="input-owner" placeholder="Chu xe">
             <button type="submit">Them</button>
         </form>
         <div class="table-wrap">
             <table id="wl-table">
-                <thead>
-                    <tr><th>Bien so</th><th>Chu xe</th><th></th></tr>
-                </thead>
+                <thead><tr><th>Bien so</th><th>Chu xe</th><th></th></tr></thead>
                 <tbody id="wl-body"></tbody>
             </table>
         </div>
     </section>
+</div>
 
+<!-- TAB: SETTINGS -->
+<div class="tab-pane" id="tab-settings">
+    <section class="panel store-status">
+        <h2>Store status</h2>
+        <div class="store-grid" id="store-stats"></div>
+    </section>
+
+    <section class="panel store-clear">
+        <h2>Clear data (manual)</h2>
+        <div class="store-form">
+            <label>Target:
+                <select id="clear-target">
+                    <option value="log">Parking log</option>
+                    <option value="plates">Plate images</option>
+                    <option value="spots">Reset spots (free all)</option>
+                    <option value="all">All (log + plates + spots)</option>
+                    <option value="vehicles" class="danger-opt">Whitelist (DANGER)</option>
+                </select>
+            </label>
+            <label>Older than (days):
+                <input type="number" id="clear-days" min="1" placeholder="Trong = xoa SACH">
+            </label>
+            <button class="btn-clear" onclick="clearStore()">Xoa</button>
+        </div>
+        <div id="clear-result" class="clear-result"></div>
+    </section>
+
+    <section class="panel store-retention">
+        <h2>Auto retention scheduler
+            <button class="btn-scan" onclick="runRetentionNow()" title="Chay scheduler 1 lan ngay">Run now</button>
+        </h2>
+        <div id="retention-info"></div>
+    </section>
 </div>
 
 <!-- Debug Modal -->

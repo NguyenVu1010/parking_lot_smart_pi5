@@ -56,6 +56,10 @@ data/models/*
 database/*
 !database/schema.sql
 !database/.gitkeep
+!database/__init__.py
+!database/db_manager.py
+!database/retention.py
+!database/CLAUDE.md
 
 # =========================
 

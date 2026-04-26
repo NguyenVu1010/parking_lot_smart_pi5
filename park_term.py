@@ -22,6 +22,7 @@ except ImportError:
 import yaml
 
 from database.db_manager import DatabaseManager
+from database.retention import RetentionScheduler
 from modules.camera_manager import USBCamera, MockCamera
 from modules.direction_detector import MOG2DirectionDetector
 from modules.led_7_segment import HC595Display
@@ -181,6 +182,8 @@ class ParkTerm:
         self._default_action = "IN"
         self._ir_sensor = None
         self._ir_handler = None
+        self._retention = None
+        self._plates_dir = None
 
     # ------------------------------------------------------------------
     # Config & Logging
@@ -303,6 +306,7 @@ class ParkTerm:
         # Plate recognizer (dung chung cho gate pipeline + web scan)
         rec_cfg = cfg.get("recognition", {})
         plates_dir = os.path.join(BASE_DIR, cfg["storage"]["plates_dir"])
+        self._plates_dir = plates_dir
         backend = rec_cfg.get("backend", "tesseract")
         rec_kwargs = {"plates_dir": plates_dir}
 
@@ -424,6 +428,28 @@ class ParkTerm:
                 stop_event=self._stop_event,
             )
 
+        # Retention scheduler (auto clear log + plate images cu)
+        ret_cfg = cfg.get("retention", {})
+        if ret_cfg.get("enabled", False):
+            try:
+                self._retention = RetentionScheduler(
+                    db=self._db,
+                    plates_dir=self._plates_dir,
+                    keep_days=int(ret_cfg.get("keep_days", 30)),
+                    interval_hours=float(ret_cfg.get("interval_hours", 24.0)),
+                    stop_event=self._stop_event,
+                )
+                self._retention.start()
+                self._logger.info(
+                    "Retention scheduler: SAN SANG (keep %d days, check %.1fh)",
+                    self._retention._keep_days, self._retention._interval / 3600,
+                )
+            except Exception as e:
+                self._logger.error("Retention init fail: %s", e)
+                self._retention = None
+        else:
+            self._logger.info("Retention scheduler: DISABLED trong config")
+
         # Web dashboard
         web_cfg = cfg.get("web", {})
         if web_cfg.get("enabled", False):
@@ -438,6 +464,8 @@ class ParkTerm:
                 scanner=self._scanner,
                 ir_sensor=self._ir_sensor,
                 ir_handler=self._ir_handler,
+                retention=self._retention,
+                plates_dir=self._plates_dir,
             )
             self._web_host = web_cfg.get("host", "0.0.0.0")
             self._web_port = web_cfg.get("port", 5000)
@@ -452,6 +480,8 @@ class ParkTerm:
 
     def _cleanup(self):
         self._logger.info("Dang don dep...")
+        if self._retention:
+            self._retention.stop()
         if self._ir_sensor:
             self._ir_sensor.cleanup()
         if self._cam_gate:
