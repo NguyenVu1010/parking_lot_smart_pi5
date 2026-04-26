@@ -305,6 +305,17 @@ class ParkTerm:
 
         self._recognizer = create_recognizer(backend=backend, **rec_kwargs)
 
+        # Sanity check sau init: log loud warning neu recognizer khong load duoc
+        rec_ok = getattr(self._recognizer, "is_available", lambda: True)()
+        if not rec_ok:
+            self._logger.error(
+                "RECOGNIZER (%s) KHONG LOAD DUOC! Moi scan se tra ve no_plate.\n"
+                "    Kiem tra: (1) ban dung dung 'venv/bin/python main.py' chu khong "
+                "phai system python, (2) deps cai dat OK (yolov5, torch hoac onnxruntime), "
+                "(3) model file ton tai (data/models/*.pt) - xem log o tren.",
+                backend,
+            )
+
         # Plate scanner (trigger-based, dung cho web /api/plate/scan + IR sensor + manual)
         # Luon init neu co camera + recognizer, doc lap voi GatePipeline.
         gate_cfg = cfg.get("gate", {})

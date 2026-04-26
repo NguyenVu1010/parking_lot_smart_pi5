@@ -39,6 +39,10 @@ async function fetchStatus() {
     // Trigger button enable/disable based on handler availability
     const btnTrig = document.querySelector(".btn-trigger");
     if (btnTrig) btnTrig.disabled = !d.ir_sensor_enabled;
+
+    // Show warning banner neu recognizer khong load duoc
+    const warnBanner = document.getElementById("recognizer-warn");
+    if (warnBanner) warnBanner.classList.toggle("hidden", d.scanner_ready);
 }
 
 async function fetchIRStatus() {
