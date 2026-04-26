@@ -72,7 +72,9 @@ class MockCamera(BaseCamera):
 
     def read(self) -> np.ndarray | None:
         with self._lock:
-            return self._frame
+            if self._frame is None:
+                return None
+            return self._frame.copy()
 
     def release(self) -> None:
         self._running = False

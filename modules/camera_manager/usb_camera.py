@@ -65,7 +65,8 @@ class USBCamera(BaseCamera):
             if cap.isOpened():
                 cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.resolution[0])
                 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.resolution[1])
-                self._cap = cap
+                with self._lock:
+                    self._cap = cap
                 logger.info("Camera %d: reconnected (attempt %d)", self._device_id, attempt)
                 return True
             cap.release()
@@ -99,7 +100,9 @@ class USBCamera(BaseCamera):
 
     def read(self) -> np.ndarray | None:
         with self._lock:
-            return self._frame
+            if self._frame is None:
+                return None
+            return self._frame.copy()
 
     def release(self) -> None:
         self._running = False

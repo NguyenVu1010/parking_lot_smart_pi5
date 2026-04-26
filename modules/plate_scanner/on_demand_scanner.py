@@ -94,8 +94,19 @@ class OnDemandPlateScanner(BasePlateScanner):
                 frame_b64=self._encode_b64(frame),
             )
 
-        plate_number = rec_result["plate_number"]
-        confidence = float(rec_result["confidence"])
+        # Defensive: dict shape phai co plate_number + confidence theo
+        # BasePlateRecognizer.recognize() contract, nhung dung .get() de
+        # khong KeyError neu backend custom tra dict thieu key.
+        plate_number = rec_result.get("plate_number")
+        if not plate_number:
+            return ScanResult(
+                success=True, error="no_plate",
+                frame_b64=self._encode_b64(frame),
+            )
+        try:
+            confidence = float(rec_result.get("confidence", 0.0))
+        except (TypeError, ValueError):
+            confidence = 0.0
         image_path = rec_result.get("image_path")
 
         # Annotate frame neu can encode b64
@@ -109,6 +120,8 @@ class OnDemandPlateScanner(BasePlateScanner):
             )
             if image_path:
                 plate_img = cv2.imread(image_path)
+                if plate_img is None:
+                    logger.warning("scan_now: khong doc duoc plate image %s", image_path)
 
         # Optional: log vao DB
         logged = False

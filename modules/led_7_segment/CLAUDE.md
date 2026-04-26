@@ -30,7 +30,7 @@ led_7_segment/
 
 ### `HC595Display(BaseLEDDisplay)`
 - Constructor: `__init__(data_pin=5, clock_pin=6, load_pin=13, num_digits=2,
-  common_anode=False, reverse_order=False, retry_count=2,
+  common_anode=True, reverse_order=False, retry_count=2,
   max_consecutive_failures=10)`
 - Chi 3 GPIO: DATA, CLK, LOAD (shared qua ca chuoi)
 - `num_digits` = **tong digit tren chuoi** (1 module = 2, 2 module = 4)

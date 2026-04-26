@@ -63,10 +63,14 @@ async function fetchLog() {
         const tr = document.createElement("tr");
         const ts = r.timestamp ? r.timestamp.replace("T", " ").slice(0, 19) : "";
         const cls = r.action === "IN" ? "action-in" : "action-out";
-        tr.innerHTML =
-            "<td>" + ts + "</td>" +
-            "<td>" + r.plate_number + "</td>" +
-            '<td class="' + cls + '">' + r.action + "</td>";
+        const tdTs = document.createElement("td");
+        tdTs.textContent = ts;
+        const tdPlate = document.createElement("td");
+        tdPlate.textContent = r.plate_number;
+        const tdAction = document.createElement("td");
+        tdAction.className = cls;
+        tdAction.textContent = r.action;
+        tr.appendChild(tdTs); tr.appendChild(tdPlate); tr.appendChild(tdAction);
         tbody.appendChild(tr);
     }
 }
@@ -80,11 +84,17 @@ async function fetchVehicles() {
     tbody.innerHTML = "";
     for (const r of rows) {
         const tr = document.createElement("tr");
-        tr.innerHTML =
-            "<td>" + r.plate_number + "</td>" +
-            "<td>" + (r.owner_name || "") + "</td>" +
-            '<td><button class="btn-del" onclick="removeVehicle(\'' +
-            r.plate_number + "')\">&times;</button></td>";
+        const tdPlate = document.createElement("td");
+        tdPlate.textContent = r.plate_number;
+        const tdOwner = document.createElement("td");
+        tdOwner.textContent = r.owner_name || "";
+        const tdAct = document.createElement("td");
+        const btn = document.createElement("button");
+        btn.className = "btn-del";
+        btn.textContent = "×";
+        btn.onclick = () => removeVehicle(r.plate_number);
+        tdAct.appendChild(btn);
+        tr.appendChild(tdPlate); tr.appendChild(tdOwner); tr.appendChild(tdAct);
         tbody.appendChild(tr);
     }
 }
@@ -190,10 +200,15 @@ async function fetchRecentPlates() {
     tbody.innerHTML = "";
     for (const r of rows) {
         const tr = document.createElement("tr");
-        tr.innerHTML =
-            "<td>" + r.timestamp + "</td>" +
-            "<td><strong>" + r.plate_number + "</strong></td>" +
-            "<td>" + (r.confidence * 100).toFixed(0) + "%</td>";
+        const tdTs = document.createElement("td");
+        tdTs.textContent = r.timestamp || "";
+        const tdPlate = document.createElement("td");
+        const strong = document.createElement("strong");
+        strong.textContent = r.plate_number || "";
+        tdPlate.appendChild(strong);
+        const tdConf = document.createElement("td");
+        tdConf.textContent = (r.confidence * 100).toFixed(0) + "%";
+        tr.appendChild(tdTs); tr.appendChild(tdPlate); tr.appendChild(tdConf);
         tbody.appendChild(tr);
     }
 }
