@@ -14,13 +14,21 @@ He thong bai do xe thong minh chay tren Raspberry Pi 5 voi:
 - Servo motor PWM dieu khien barrier (BarrierServo + MultiServoController cho N servo)
 - LED 7 doan qua chuoi **74HC595 daisy-chain** (static, khong multiplex) - moi
   digit co chip rieng, chi 3 GPIO du dieu khien ca chuoi
-- Nhan dien bien so xe bang OpenCV + Tesseract OCR (ho tro bien 1 dong va 2 dong)
+- **IR sensor FC-51** (cam bien tiem can) trigger luong scan tu dong khi xe vao
+- Nhan dien bien so VN voi 3 backend (default: **Yolov5Recognizer** PyTorch + 2
+  nano model .pt; alternatives: TesseractRecognizer, ONNXRecognizer). Ho tro
+  bien 1 dong va 2 dong
+- Trigger-based plate scanner (`OnDemandPlateScanner`): goi 1 lan -> 1 ket qua,
+  dung cho HTTP API + IR sensor + button GPIO
 - Phat hien cho trong/da do bang xu ly anh (edge detection trong ROI)
 - Luu tru CSV tren the nho SD (khong dung SQLite)
 - 10 cho do (A1-A5, B1-B5), co che do whitelist + cho tat ca vao
 - 1 camera cong quan ly ca VAO va RA (phat hien huong di)
-- Web dashboard Flask truy cap qua LAN (http://192.168.1.26:5000)
+- Web dashboard Flask truy cap qua LAN (http://192.168.1.26:5000) voi
+  realtime IR status, button manual trigger, debug modal hien YOLO bbox + OCR
 - Che do debug: dung anh test thay camera that
+- Graceful degradation: ca camera/servo/LED/IR/LCD chay stub mode khi thieu
+  hardware -> app chay binh thuong, tu nhan thiet bi khi cam vao
 
 ## Kien truc
 
@@ -44,6 +52,9 @@ PLsm/
 │   ├── servo_controller/        # BaseServoController + PWMServoController + BarrierServo
 │   ├── led_7_segment/           # BaseLEDDisplay + HC595Display (74HC595 daisy-chain)
 │   ├── plate_recognition/       # BasePlateRecognizer + Contour + Tesseract + ONNX + YOLOv5 (default)
+│   ├── plate_scanner/           # BasePlateScanner + OnDemandPlateScanner + IRTriggerHandler
+│   ├── gate_cluster/            # GateCluster (servo + IR sensor + 2 LED) + MultiGateController
+│   ├── lcd_display/             # I2CLCD (HD44780 + PCF8574) - optional
 │   └── web_ui/                  # Flask dashboard
 ├── database/
 │   ├── CLAUDE.md                # Huong dan sub-agent xu ly database
@@ -58,14 +69,23 @@ PLsm/
 │   └── image/                   # Anh mau/tham khao
 ├── tools/
 │   ├── generate_test_images.py  # Tao anh test voi bien so gia
-│   └── test_hc595_hardware.py   # Hardware test HC595 (9 pattern, CLI)
+│   ├── test_hc595_hardware.py   # Hardware test HC595 (9 pattern, CLI)
+│   ├── setup_yolov5_pi5.sh      # Cai torch CPU + yolov5 cho YOLOv5 backend
+│   └── compare_recognizers.py   # So sanh 3 backend tren 1 anh / thu muc
 ├── tests/
 │   ├── test_db.py               # Database (5 tests)
 │   ├── test_detection.py        # Direction + parking (7 tests)
 │   ├── test_hardware.py         # Servo + LED smoke (6 tests)
 │   ├── test_plate.py            # Plate recognition (6 tests)
 │   ├── test_pipeline.py         # Pipeline integration (9 tests)
-│   └── test_led_hc595.py        # HC595 driver robustness + protocol (16 tests)
+│   ├── test_led_hc595.py        # HC595 driver robustness + protocol (16 tests)
+│   ├── test_camera.py           # USBCamera graceful + MockCamera (7 tests)
+│   ├── test_plate_scanner.py    # OnDemandPlateScanner trigger flow (12 tests)
+│   ├── test_yolov5_recognizer.py # Yolov5Recognizer + helpers (11 tests)
+│   ├── test_ir_trigger.py       # IRTriggerHandler logic (14 tests)
+│   ├── test_lcd.py              # I2CLCD protocol (4 tests)
+│   ├── test_servo.py            # Servo + multi controller (29 tests)
+│   └── test_gate_cluster.py     # GateCluster + IR + LED (multi tests)
 ├── logs/
 │   └── app.log                  # RotatingFileHandler (2MB x 5 backup)
 ├── requirements.txt
@@ -83,10 +103,9 @@ Phat hien chuyen dong (BackgroundSubtractorMOG2)
     |
 Xac dinh huong IN/OUT (2 virtual line: A=200, B=400)
     |
-Chup + nhan dien bien so:
-  - ContourPlateDetector: tim vung bien (4-vertex + bbox fallback)
-  - TesseractRecognizer: 4 preprocessing x 2 PSM modes
-  - Ho tro bien 1 dong (PSM 7) va 2 dong (PSM 6)
+Chup + nhan dien bien so (default Yolov5Recognizer):
+  - YOLOv5n nano detect plate region (.pt)
+  - YOLOv5n nano detect chars + parser 1-dong/2-dong
     |
 Kiem tra quyen vao:
   - mode "all": chi can con cho trong
@@ -95,6 +114,22 @@ Kiem tra quyen vao:
 Mo/Dong servo barrier (tu dong dong sau hold_time giay)
     |
 Ghi parking_log.csv + luu anh bien so vao data/plates/
+```
+
+**LUONG TRIGGER-BASED (moi)** - khi co IR sensor / button GPIO / HTTP trigger:
+```
+IR sensor activated (xe vao tam)
+    |
+IRTriggerHandler.__call__()
+    |
+Cooldown check (default 3s) -> bo qua neu trigger qua nhanh
+    |
+OnDemandPlateScanner.scan_now() -> camera.read() + recognize()
+    |
+Mode check: "all" hoac "whitelist" (db.is_whitelisted)
+    |
+Allowed -> db.log_entry + barrier.open_barrier()
+Denied  -> log warning, KHONG mo
 ```
 
 ### Thread 2: ParkingThread (Camera toan canh)
@@ -136,8 +171,11 @@ Dashboard: real-time polling moi 2-5 giay
 | `/api/barrier/open` | POST | Mo barrier thu cong |
 | `/api/barrier/close` | POST | Dong barrier thu cong |
 | `/api/mode` | GET/PUT | Doc/doi che do (all/whitelist) |
-| `/api/plate/scan` | POST | Chup frame + OCR, tra ve ket qua + anh |
+| `/api/plate/scan` | POST | Trigger scan qua scanner: camera + recognize + DB log + b64. Query `?action=IN\|OUT&log=true\|false` |
+| `/api/plate/scan/debug` | POST | Detailed debug: raw frame + tat ca YOLO bbox (threshold 0.10) + 4 OCR attempts trace |
 | `/api/plate/recent` | GET | Danh sach bien so da doc gan day |
+| `/api/ir/status` | GET | Trang thai IR sensor (enabled, available, triggered_now) + stats handler |
+| `/api/ir/trigger` | POST | Manual trigger IR handler tu web (test luong khong can IR vat ly). Tra 429 neu cooldown |
 | `/video/gate` | GET | MJPEG stream camera cong |
 | `/video/gate/detect` | GET | MJPEG stream + khung nhan dien bien so |
 | `/video/overview` | GET | MJPEG stream camera toan canh |
@@ -161,6 +199,7 @@ KHONG dung SQLite. Tat ca du lieu luu bang CSV tren the nho SD.
 | 74HC595 DATA | GPIO 5 | Serial data vao chuoi daisy |
 | 74HC595 CLK | GPIO 6 | Shift clock (shared qua chuoi) |
 | 74HC595 LOAD | GPIO 13 | Storage clock / latch (shared) |
+| IR sensor FC-51 OUT | GPIO 17 | Cam bien tiem can (active LOW) |
 
 Chi 3 GPIO du dieu khien toan bo chuoi bao nhieu module cung duoc.
 
@@ -217,6 +256,8 @@ Neu mua phai module CC, set `false` trong config.
 | `web` | enabled, host, port | Web dashboard (bat/tat) |
 | `debug` | enabled, test_images, fps | Debug mode: anh test thay camera |
 | `direction` | line_a_y, line_b_y, min_contour_area | Virtual lines cho huong di |
+| `gate` | continuous_detection, default_action | Bat/tat GatePipeline cu (motion-based) |
+| `gate.ir_sensor` | enabled, pin, invert, bounce_time, cooldown | IR sensor FC-51 trigger flow |
 
 ## Quy uoc code
 
@@ -261,10 +302,30 @@ Neu mua phai module CC, set `false` trong config.
 ## Luu y quan trong
 
 - Moi thao tac doc/ghi CSV phai co lock (threading.Lock) vi nhieu thread cung truy cap
-- Camera co auto-reconnect: 30 fail lien tiep -> thu reconnect 3 lan
+- Camera co auto-reconnect: 30 fail lien tiep -> thu reconnect 3 lan. KHONG raise khi init thieu device, thread thu open lai moi 5s (graceful, cho cam vao se tu nhan)
 - Servo phai dong barrier ve vi tri close khi ket thuc
 - Log tat ca hanh dong quan trong (xe vao, xe ra, loi, ...)
 - Anh bien so luu voi ten: `{timestamp}_{plate_number}.jpg`
-- Web dashboard polling: status/spots moi 2s, log moi 5s
+- Web dashboard polling: status/spots moi 2s, ir/status moi 1.5s, log moi 5s
 - Tat ca component co the bat/tat doc lap trong config.yaml (enabled: true/false)
 - Debug mode: doi `debug.enabled: true` de dung anh test thay camera
+- **PHAI dung `venv/bin/python main.py`** chu khong phai system python - yolov5/torch chi cai trong venv. Dashboard hien banner do canh bao neu recognizer khong load duoc.
+
+## Cai dat & Chay
+
+```bash
+# 1. Setup co ban (system pkg + tesseract)
+bash setup.sh
+
+# 2. Cai YOLOv5 backend (DEFAULT) - bat buoc cho default config
+bash tools/setup_yolov5_pi5.sh   # cai torch CPU + yolov5 + verify
+
+# 3. Chay (LUON dung venv python)
+./venv/bin/python main.py
+# hoac
+source venv/bin/activate && python main.py
+
+# 4. Web dashboard
+http://localhost:5000           # local
+http://192.168.1.26:5000        # tu LAN khac
+```

@@ -1,27 +1,43 @@
-# === Image Processing ===
+# PLsm - Smart Parking System dependencies
+# Install: bash setup.sh   (system pkg + tesseract + venv)
+#       OR pip install --break-system-packages -r requirements.txt   (Pi 5 Bookworm)
+# YOLOv5 backend (default) extra: bash tools/setup_yolov5_pi5.sh
+
+# === Image processing ===
 opencv-python-headless>=4.9.0
 numpy>=1.24.0
 
-# === OCR (Tesseract wrapper - engine cai qua apt) ===
+# === OCR backend: Tesseract (fallback) ===
+# Engine: sudo apt install tesseract-ocr tesseract-ocr-vie
 pytesseract>=0.3.10
 
-# === AI Inference (cho YOLOv8n plate detection ONNX) ===
+# === OCR backend: ONNX Runtime (alternative cho Pi 5) ===
+# Dung khi co model YOLOv8n + CRNN .onnx san; fallback ContourDetector neu thieu
 onnxruntime>=1.17.0
 
-# === YOLOv5 backend (default, dung 2 nano model .pt) ===
+# === OCR backend: YOLOv5 (DEFAULT) ===
+# Yolov5Recognizer dung 2 nano model .pt (data/models/LP_*.pt)
 # Tren Pi 5 phai cai torch CPU truoc qua tools/setup_yolov5_pi5.sh
-# vi torch khong co official wheel cho Pi OS - se cai community wheel
+# vi torch khong co official wheel cho Pi OS - script cai community wheel
 # torch>=2.1
 # torchvision>=0.16
 yolov5>=7.0.13
 
-# === Camera Pi 5 (libcamera backend) ===
-picamera2>=0.3.19
-
-# === Hardware GPIO ===
+# === Hardware GPIO (Pi 5) ===
+# Khi chay tren may dev (khong phai Pi), gpiozero auto fall back stub mode
 gpiozero>=2.0
 RPi.GPIO>=0.7.1
-# LED 7-segment: 74HC595 dieu khien qua GPIO, khong can driver
+
+# === IR sensor (FC-51) ===
+# Dung gpiozero.DigitalInputDevice (cung package gpiozero)
+
+# === LCD I2C (HD44780 + PCF8574) ===
+# Optional - LCD chay stub neu thieu smbus
+# sudo apt install python3-smbus    hoac    pip install smbus2
+
+# === Camera Pi 5 (libcamera) ===
+# Optional - chi can neu dung Pi camera (CSI). USB camera dung opencv VideoCapture
+picamera2>=0.3.19
 
 # === Web Dashboard ===
 flask>=3.0.0
