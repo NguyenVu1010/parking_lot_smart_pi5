@@ -52,6 +52,7 @@
                     <span class="dot-trigger"></span> Trigger
                 </button>
                 <button class="btn-scan" onclick="scanPlate()" title="Chi scan, khong qua handler/whitelist">Scan only</button>
+                <button class="btn-debug" onclick="debugScan()" title="Debug: chup frame + show all YOLO bbox + OCR attempts">Debug</button>
                 <label class="toggle-detect">
                     <input type="checkbox" id="chk-autoscan" onchange="toggleAutoScan()">
                     Tu dong (3s)
@@ -162,6 +163,29 @@
         </div>
     </section>
 
+</div>
+
+<!-- Debug Modal -->
+<div id="debug-modal" class="modal hidden" onclick="if(event.target===this)closeDebug()">
+    <div class="modal-content">
+        <div class="modal-header">
+            <h2>Scan Debug</h2>
+            <button class="btn-close-modal" onclick="closeDebug()">×</button>
+        </div>
+        <div class="modal-body">
+            <div class="debug-grid">
+                <div>
+                    <h3>Raw frame (camera output)</h3>
+                    <img id="debug-raw" alt="">
+                </div>
+                <div>
+                    <h3>Annotated (YOLO bbox + plate)</h3>
+                    <img id="debug-ann" alt="">
+                </div>
+            </div>
+            <div class="debug-info" id="debug-info"></div>
+        </div>
+    </div>
 </div>
 
 <script src="/static/app.js"></script>

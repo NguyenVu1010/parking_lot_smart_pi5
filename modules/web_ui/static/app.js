@@ -301,6 +301,113 @@ async function scanPlate() {
     }
 }
 
+// ===== Debug Scan =====
+
+async function debugScan() {
+    const modal = document.getElementById("debug-modal");
+    const info = document.getElementById("debug-info");
+    info.innerHTML = "<div>Dang chup va phan tich...</div>";
+    modal.classList.remove("hidden");
+
+    try {
+        const res = await fetch("/api/plate/scan/debug", {method: "POST"});
+        const data = await res.json();
+        if (!data.success) {
+            info.innerHTML = `<div class="err">Error: ${data.error || "unknown"}</div>`;
+            return;
+        }
+        document.getElementById("debug-raw").src = "data:image/jpeg;base64," + data.raw_frame;
+        document.getElementById("debug-ann").src = "data:image/jpeg;base64," + data.annotated_frame;
+        _renderDebugInfo(data.debug);
+    } catch (e) {
+        info.innerHTML = `<div class="err">Exception: ${e}</div>`;
+    }
+}
+
+function _renderDebugInfo(d) {
+    const info = document.getElementById("debug-info");
+    if (!d) { info.innerHTML = "<div class='err'>No debug data</div>"; return; }
+    const fs = d.frame_size ? `${d.frame_size[0]}x${d.frame_size[1]}` : "?";
+    const detectCls = d.detect_count > 0 ? "ok" : "err";
+    const finalCls = d.final_plate ? "ok" : "warn";
+
+    let html = "";
+    html += '<div class="section">';
+    html += '<h4>Camera frame</h4>';
+    html += `<div class="row"><span>Resolution</span><span>${fs}</span></div>`;
+    html += `<div class="row"><span>Recognizer available</span><span class="${d.available ? 'ok' : 'err'}">${d.available}</span></div>`;
+    html += '</div>';
+
+    html += '<div class="section">';
+    html += `<h4>YOLO plate detect (lower threshold = 0.10 trong debug)</h4>`;
+    html += `<div class="row"><span>Bbox count</span><span class="${detectCls}">${d.detect_count}</span></div>`;
+    if (d.detect_boxes && d.detect_boxes.length) {
+        html += '<ul class="bbox-list">';
+        for (const b of d.detect_boxes) {
+            const c = b.confidence;
+            const cls = c >= 0.6 ? "ok" : (c >= 0.3 ? "warn" : "err");
+            html += `<li><span class="${cls}">conf=${c.toFixed(3)}</span> bbox=(${b.xmin},${b.ymin})-(${b.xmax},${b.ymax}) size=${b.xmax-b.xmin}x${b.ymax-b.ymin}</li>`;
+        }
+        html += '</ul>';
+    } else {
+        html += '<div class="err">→ Khong detect duoc plate region. Kiem tra: anh sang/contrast/khoang cach/goc nghieng cua plate trong frame.</div>';
+    }
+    html += '</div>';
+
+    if (d.ocr_attempts && d.ocr_attempts.length) {
+        html += '<div class="section">';
+        html += `<h4>OCR attempts (4 deskew variants)</h4>`;
+        html += '<ul class="ocr-list">';
+        for (const a of d.ocr_attempts) {
+            let line = `cc=${a.cc}, ct=${a.ct}: `;
+            if (a.deskew_error) {
+                line += `<span class="err">deskew error: ${a.deskew_error}</span>`;
+            } else if (a.ocr_exception) {
+                line += `<span class="err">ocr exception: ${a.ocr_exception}</span>`;
+            } else {
+                const charsCls = a.chars_detected >= 7 ? "ok" : "warn";
+                const plateCls = a.parsed_plate && a.parsed_plate !== "unknown" ? "ok" : "warn";
+                line += `<span class="${charsCls}">chars=${a.chars_detected}</span> avg_conf=${a.avg_conf.toFixed(2)} → <span class="${plateCls}">${a.parsed_plate}</span>`;
+            }
+            html += `<li>${line}</li>`;
+        }
+        html += '</ul>';
+        html += '</div>';
+    }
+
+    html += '<div class="section">';
+    html += `<h4>Final result</h4>`;
+    html += `<div class="row"><span>Plate</span><span class="${finalCls}">${d.final_plate || "(none)"}</span></div>`;
+    html += `<div class="row"><span>Confidence</span><span>${(d.final_confidence * 100).toFixed(0)}%</span></div>`;
+    html += '</div>';
+
+    // Hint
+    if (!d.detect_count) {
+        html += '<div class="section warn">';
+        html += '<h4>Goi y khac phuc khi quay vao man hinh</h4>';
+        html += '<ul style="padding-left:20px"><li>Tat den flash, giam glare tu man hinh</li>';
+        html += '<li>Thu xa man hinh hon (plate trong frame phai >100x40px)</li>';
+        html += '<li>Goc thang voi man hinh, tranh nghieng</li>';
+        html += '<li>Tang anh sang phong, cv2 expose man hinh tu sang -> may bi over-expose</li>';
+        html += '<li>Tu kiem tra raw frame ben trai - neu mo/over-exposed thi camera la van de</li></ul>';
+        html += '</div>';
+    } else if (d.detect_count > 0 && !d.final_plate) {
+        html += '<div class="section warn">';
+        html += '<h4>YOLO detect duoc plate nhung OCR fail</h4>';
+        html += '<ul style="padding-left:20px"><li>Plate qua nho/mo trong frame -> kho doc tung char</li>';
+        html += '<li>Thu giam recognition.ocr_conf trong config tu 0.6 → 0.3</li>';
+        html += '<li>Tang resolution frame neu duoc</li>';
+        html += '<li>Thu zoom in vao plate dang quay</li></ul>';
+        html += '</div>';
+    }
+
+    info.innerHTML = html;
+}
+
+function closeDebug() {
+    document.getElementById("debug-modal").classList.add("hidden");
+}
+
 async function triggerIR() {
     const btn = document.querySelector(".btn-trigger");
     if (btn) { btn.disabled = true; btn.textContent = "..."; }

@@ -256,6 +256,67 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
             "plate_image": plate_b64,
         })
 
+    @app.route("/api/plate/scan/debug", methods=["POST"])
+    def api_plate_scan_debug():
+        """Detailed scan: tra ve raw frame + tat ca YOLO detect + OCR attempts.
+
+        Dung khi recognize() fail va can biet recognizer "thay" gi:
+        - Detect bbox count (ke ca conf thap 0.1)
+        - OCR attempt cho 4 variant deskew + char count + avg conf
+        - Raw + annotated frame b64 cho UI
+        """
+        if cam_gate is None:
+            return jsonify({"success": False, "error": "Camera gate disabled"}), 503
+        if recognizer is None:
+            return jsonify({"success": False, "error": "Recognizer not available"}), 503
+
+        frame = cam_gate.read()
+        if frame is None:
+            return jsonify({"success": False, "error": "Khong co frame"}), 503
+
+        # Encode raw frame
+        ok, raw_buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        raw_b64 = base64.b64encode(raw_buf).decode("ascii") if ok else None
+
+        # Goi debug_scan neu recognizer ho tro, fallback sang recognize
+        if hasattr(recognizer, "debug_scan"):
+            debug = recognizer.debug_scan(frame)
+        else:
+            res = recognizer.recognize(frame)
+            debug = {
+                "available": True,
+                "frame_size": [frame.shape[1], frame.shape[0]],
+                "detect_count": 1 if res else 0,
+                "final_plate": res.get("plate_number") if res else None,
+                "final_confidence": res.get("confidence", 0) if res else 0,
+                "note": "recognizer khong support debug_scan, hien output thong qua recognize() only",
+            }
+
+        # Annotate frame voi bbox + plate
+        annotated = frame.copy()
+        for box in debug.get("detect_boxes", []):
+            color = (0, 255, 0) if box["confidence"] >= 0.5 else (0, 165, 255)
+            cv2.rectangle(annotated,
+                          (box["xmin"], box["ymin"]),
+                          (box["xmax"], box["ymax"]),
+                          color, 2)
+            cv2.putText(annotated, f"{box['confidence']:.2f}",
+                        (box["xmin"], max(0, box["ymin"] - 6)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
+        if debug.get("final_plate"):
+            cv2.putText(annotated, f"{debug['final_plate']} ({debug['final_confidence']:.0%})",
+                        (12, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 255, 0), 2)
+
+        ok2, ann_buf = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        ann_b64 = base64.b64encode(ann_buf).decode("ascii") if ok2 else None
+
+        return jsonify({
+            "success": True,
+            "raw_frame": raw_b64,
+            "annotated_frame": ann_b64,
+            "debug": debug,
+        })
+
     # ----- API: IR Sensor + Manual Trigger -----
 
     @app.route("/api/ir/status")

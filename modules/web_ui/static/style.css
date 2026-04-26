@@ -341,6 +341,67 @@ button { cursor: pointer; }
 }
 .btn-scan:hover { opacity: 0.85; }
 
+.btn-debug {
+    padding: 4px 14px;
+    border: 1px solid var(--orange);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--orange);
+    font-weight: 600;
+    font-size: 0.82rem;
+    margin-left: 6px;
+}
+.btn-debug:hover { background: var(--orange); color: #000; }
+
+/* Modal */
+.modal {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,0.85);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 100; padding: 20px;
+}
+.modal.hidden { display: none; }
+.modal-content {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    max-width: 1100px; width: 100%; max-height: 90vh;
+    overflow: auto;
+    padding: 20px;
+}
+.modal-header {
+    display: flex; justify-content: space-between; align-items: center;
+    border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 16px;
+}
+.modal-header h2 { font-size: 1.2rem; }
+.btn-close-modal {
+    background: transparent; border: none; color: var(--text);
+    font-size: 1.6rem; cursor: pointer; line-height: 1;
+}
+.btn-close-modal:hover { color: var(--red); }
+
+.debug-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px;
+}
+.debug-grid h3 { font-size: 0.85rem; color: var(--text-dim); margin-bottom: 6px; font-weight: 500; }
+.debug-grid img {
+    width: 100%; border-radius: 6px; background: #000;
+    min-height: 200px; object-fit: contain; border: 1px solid var(--border);
+}
+.debug-info {
+    background: var(--bg); border-radius: 6px; padding: 14px;
+    font-family: 'Consolas', monospace; font-size: 0.82rem; line-height: 1.6;
+}
+.debug-info .section { margin-bottom: 10px; }
+.debug-info .section h4 { color: var(--text-dim); font-size: 0.85rem; margin-bottom: 4px; font-weight: 600; }
+.debug-info .row { display: flex; justify-content: space-between; padding: 2px 0; }
+.debug-info .row span:last-child { color: var(--green); }
+.debug-info .bbox-list, .debug-info .ocr-list { padding-left: 16px; color: var(--text-dim); }
+.debug-info .bbox-list li, .debug-info .ocr-list li { margin: 2px 0; }
+.debug-info .warn { color: var(--orange); }
+.debug-info .err { color: var(--red); }
+.debug-info .ok { color: var(--green); }
+
 .toggle-detect {
     font-size: 0.8rem;
     color: var(--text-dim);

@@ -124,6 +124,104 @@ class Yolov5Recognizer(BasePlateRecognizer):
             return None
         return frame[y1:y2, x1:x2].copy()
 
+    def debug_scan(self, frame: np.ndarray) -> dict:
+        """Detailed scan trace de debug khi recognize() fail.
+
+        Tra ve dict voi:
+        - frame_size: (w, h)
+        - detect_boxes: list tat ca bbox detect duoc (ke ca conf thap)
+        - detect_count: so bbox
+        - best_box: [xmin, ymin, xmax, ymax, conf, class, name] hoac None
+        - ocr_attempts: list ket qua ocr cho cac variant deskew
+        """
+        out = {
+            "available": self._available,
+            "frame_size": None,
+            "detect_boxes": [],
+            "detect_count": 0,
+            "best_box": None,
+            "ocr_attempts": [],
+            "final_plate": None,
+            "final_confidence": 0.0,
+        }
+        if not self._available or frame is None or frame.size == 0:
+            out["error"] = "frame_invalid_or_unavailable"
+            return out
+
+        h, w = frame.shape[:2]
+        out["frame_size"] = (w, h)
+
+        # Detect: tam thoi ha threshold de show ALL bbox
+        with self._lock:
+            try:
+                # Save current conf, set low cho debug
+                orig_conf = getattr(self._detector, "conf", 0.25)
+                self._detector.conf = 0.1
+                results = self._detector(frame, size=640)
+                self._detector.conf = orig_conf
+            except Exception as e:
+                out["error"] = f"detect_exception: {e}"
+                return out
+
+        boxes = results.pandas().xyxy[0].values.tolist()
+        out["detect_boxes"] = [
+            {
+                "xmin": int(b[0]), "ymin": int(b[1]),
+                "xmax": int(b[2]), "ymax": int(b[3]),
+                "confidence": float(b[4]),
+            }
+            for b in boxes
+        ]
+        out["detect_count"] = len(boxes)
+
+        if not boxes:
+            return out
+
+        best = max(boxes, key=lambda b: b[4])
+        out["best_box"] = out["detect_boxes"][boxes.index(best)]
+        x1, y1, x2, y2 = int(best[0]), int(best[1]), int(best[2]), int(best[3])
+        x1 = max(0, x1); y1 = max(0, y1)
+        x2 = min(w, x2); y2 = min(h, y2)
+        if x2 <= x1 or y2 <= y1:
+            return out
+
+        plate_img = frame[y1:y2, x1:x2].copy()
+
+        # OCR thu 4 variants kem trace
+        for cc in (0, 1):
+            for ct in (0, 1):
+                attempt = {"cc": cc, "ct": ct}
+                try:
+                    img = deskew(plate_img, cc, ct)
+                except Exception as e:
+                    attempt["deskew_error"] = str(e)
+                    out["ocr_attempts"].append(attempt)
+                    continue
+
+                with self._lock:
+                    try:
+                        # Ha threshold OCR de show all chars
+                        orig_ocr_conf = self._ocr.conf
+                        self._ocr.conf = 0.1
+                        ocr_results = self._ocr(img)
+                        self._ocr.conf = orig_ocr_conf
+                    except Exception as e:
+                        attempt["ocr_exception"] = str(e)
+                        out["ocr_attempts"].append(attempt)
+                        continue
+
+                df = ocr_results.pandas().xyxy[0]
+                attempt["chars_detected"] = len(df)
+                attempt["avg_conf"] = float(df["confidence"].mean()) if len(df) else 0.0
+                plate = parse_plate_from_chars(ocr_results)
+                attempt["parsed_plate"] = plate
+                out["ocr_attempts"].append(attempt)
+
+                if plate and plate != "unknown" and out["final_plate"] is None:
+                    out["final_plate"] = plate
+                    out["final_confidence"] = attempt["avg_conf"]
+        return out
+
     def _read_plate(self, plate_img: np.ndarray) -> tuple[str, float] | None:
         if not self._available or plate_img is None or plate_img.size == 0:
             return None
