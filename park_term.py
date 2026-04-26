@@ -7,6 +7,17 @@ import signal
 import sys
 import threading
 import time
+import warnings
+
+# Suppress gpiozero PinFactoryFallback noise khi chay tren may dev (khong phai Pi).
+# Hardware modules (BarrierServo, IRSensor, HC595Display, StatusLED) deu da co
+# stub mode khi pin factory fail -> warnings nay safe to ignore.
+warnings.filterwarnings("ignore", category=Warning, module="gpiozero.devices")
+try:
+    from gpiozero.exc import PinFactoryFallback  # type: ignore
+    warnings.filterwarnings("ignore", category=PinFactoryFallback)
+except ImportError:
+    pass
 
 import yaml
 
