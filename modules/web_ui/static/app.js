@@ -190,8 +190,18 @@ async function toggleMode() {
 
 let _autoScanTimer = null;
 
+function _setScanLoading(on) {
+    const wrap = document.getElementById("scan-frame-wrap");
+    if (!wrap) return;
+    wrap.classList.toggle("loading", !!on);
+    if (on) {
+        wrap.classList.remove("has-result", "denied");
+    }
+}
+
 function _renderScanResult(res, opts) {
     opts = opts || {};
+    const wrap = document.getElementById("scan-frame-wrap");
     const frameImg = document.getElementById("scan-frame-img");
     const plateImg = document.getElementById("scan-plate-img");
     const plateText = document.getElementById("scan-plate-text");
@@ -199,14 +209,29 @@ function _renderScanResult(res, opts) {
     const overlay = document.getElementById("trigger-overlay");
     const meta = document.getElementById("trigger-meta");
 
+    if (wrap) wrap.classList.remove("loading");
+
     if (res.frame) {
         frameImg.src = "data:image/jpeg;base64," + res.frame;
-        frameImg.alt = "Scan result";
+        frameImg.alt = "Scan output";
     }
     if (res.plate_image) {
         plateImg.src = "data:image/jpeg;base64," + res.plate_image;
+        plateImg.style.display = "";
     } else {
         plateImg.removeAttribute("src");
+        plateImg.style.display = "none";
+    }
+
+    // Visual frame highlight: green = OK detect, red = denied/error
+    if (wrap) {
+        wrap.classList.remove("has-result", "denied");
+        if (opts.isTrigger) {
+            if (res.allowed) wrap.classList.add("has-result");
+            else if (res.plate_number || res.error) wrap.classList.add("denied");
+        } else if (res.plate_number) {
+            wrap.classList.add("has-result");
+        }
     }
 
     if (res.plate_number) {
@@ -262,25 +287,35 @@ function _renderScanResult(res, opts) {
 }
 
 async function scanPlate() {
-    const res = await api("/api/plate/scan", {method: "POST"});
-    if (!res) return;
-    _renderScanResult(res, {isTrigger: false});
+    _setScanLoading(true);
+    try {
+        const res = await api("/api/plate/scan", {method: "POST"});
+        if (!res) {
+            _setScanLoading(false);
+            return;
+        }
+        _renderScanResult(res, {isTrigger: false});
+    } catch (e) {
+        console.error("Scan fail:", e);
+        _setScanLoading(false);
+    }
 }
 
 async function triggerIR() {
     const btn = document.querySelector(".btn-trigger");
     if (btn) { btn.disabled = true; btn.textContent = "..."; }
+    _setScanLoading(true);
     try {
         const res = await fetch("/api/ir/trigger", {method: "POST"});
         const data = await res.json();
         if (res.status === 429) {
-            // Cooldown
             data.error = "cooldown";
             data.success = false;
         }
         _renderScanResult(data, {isTrigger: true, source: "manual_web"});
     } catch (e) {
         console.error("Trigger fail:", e);
+        _setScanLoading(false);
     } finally {
         if (btn) {
             btn.disabled = false;

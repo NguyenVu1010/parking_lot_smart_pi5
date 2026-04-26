@@ -233,14 +233,51 @@ button { cursor: pointer; }
     gap: 16px;
     min-height: 220px;
 }
-.trigger-frame { position: relative; }
+.trigger-frame { position: relative; min-height: 220px; }
 .trigger-frame img {
     width: 100%;
     border-radius: 6px;
     background: #000;
     min-height: 220px;
     object-fit: contain;
+    transition: filter 0.2s;
 }
+.trigger-frame.loading img { filter: brightness(0.5); }
+.trigger-frame.has-result img { box-shadow: 0 0 0 2px var(--green); }
+.trigger-frame.denied img { box-shadow: 0 0 0 2px var(--red); }
+
+.trigger-placeholder {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    color: var(--text-dim);
+    font-size: 0.95rem;
+    text-align: center; padding: 24px;
+    background: #000;
+    border-radius: 6px;
+    line-height: 1.6;
+    pointer-events: none;
+}
+.trigger-placeholder strong { color: var(--green); }
+.trigger-frame.has-result .trigger-placeholder,
+.trigger-frame.denied .trigger-placeholder,
+.trigger-frame.loading .trigger-placeholder { display: none; }
+
+.trigger-spinner {
+    position: absolute; inset: 0;
+    display: none;
+    align-items: center; justify-content: center;
+    pointer-events: none;
+}
+.trigger-frame.loading .trigger-spinner { display: flex; }
+.spinner {
+    width: 48px; height: 48px;
+    border: 4px solid rgba(255,255,255,0.15);
+    border-top-color: var(--green);
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
 .trigger-overlay {
     position: absolute; top: 8px; left: 8px;
     padding: 4px 10px;
@@ -250,10 +287,11 @@ button { cursor: pointer; }
     font-weight: 600;
     pointer-events: none;
     transition: background 0.3s;
+    z-index: 2;
 }
-.trigger-overlay.allowed { background: rgba(0,200,83,0.8); }
-.trigger-overlay.denied { background: rgba(255,23,68,0.8); }
-.trigger-overlay.cooldown { background: rgba(255,145,0,0.8); }
+.trigger-overlay.allowed { background: rgba(0,200,83,0.85); color: #000; }
+.trigger-overlay.denied { background: rgba(255,23,68,0.9); }
+.trigger-overlay.cooldown { background: rgba(255,145,0,0.85); color: #000; }
 .trigger-overlay.empty { display: none; }
 
 .trigger-info { display: flex; flex-direction: column; gap: 12px; }
