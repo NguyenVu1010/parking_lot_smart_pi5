@@ -254,7 +254,7 @@ class RTSPCamera(BaseCamera): ...
 ## Luu y quan trong
 
 - Moi thao tac doc/ghi CSV phai co lock (threading.Lock) vi nhieu thread cung truy cap
-- Camera co auto-reconnect: 30 fail lien tiep -> thu reconnect 3 lan
+- Camera co auto-reconnect: 30 fail lien tiep -> thu reconnect 3 lan. KHONG raise khi init thieu device, thread se thu open lai moi 5s (graceful, cho cam vao se tu nhan)
 - BarrierServo phai dong barrier ve vi tri close khi cleanup
 - Log tat ca hanh dong quan trong (xe vao, xe ra, loi, ...)
 - Anh bien so luu voi ten: `{timestamp}_{plate_number}.jpg`

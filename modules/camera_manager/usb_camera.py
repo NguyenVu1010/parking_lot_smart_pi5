@@ -1,4 +1,12 @@
-"""USB camera implementation - threaded OpenCV VideoCapture."""
+"""USB camera implementation - threaded OpenCV VideoCapture.
+
+Graceful degradation:
+- Init KHONG raise neu camera chua cam. Set _available=False, thread van
+  start va periodically thu open device tu noi (`PENDING_RETRY_INTERVAL` giay).
+- `read()` tra None khi chua co frame. Caller (pipeline / scanner / web)
+  da handle None safely.
+- Khi device cam vao, thread tu open va bat dau capture - khong can restart app.
+"""
 
 import logging
 import threading
@@ -15,7 +23,10 @@ logger = logging.getLogger(__name__)
 class USBCamera(BaseCamera):
     """Threaded wrapper quanh OpenCV VideoCapture cho USB camera.
 
-    Tu dong reconnect sau MAX_CONSECUTIVE_FAILS lan doc fail lien tiep.
+    - Init KHONG raise neu camera chua cam (graceful degradation).
+    - Auto-reconnect sau MAX_CONSECUTIVE_FAILS lan doc fail lien tiep.
+    - Khi camera khong available, periodic try mo lai moi
+      PENDING_RETRY_INTERVAL giay.
 
     Parameters
     ----------
@@ -27,22 +38,20 @@ class USBCamera(BaseCamera):
 
     MAX_CONSECUTIVE_FAILS = 30
     RECONNECT_ATTEMPTS = 3
+    PENDING_RETRY_INTERVAL = 5.0   # giay giua cac lan thu open khi chua co cam
 
     def __init__(self, device_id: int, resolution: tuple[int, int]) -> None:
         super().__init__(resolution)
         self._device_id = device_id
 
-        self._cap = cv2.VideoCapture(device_id)
-        if not self._cap.isOpened():
-            raise RuntimeError(f"Cannot open camera device {device_id}")
-
-        self._cap.set(cv2.CAP_PROP_FRAME_WIDTH, resolution[0])
-        self._cap.set(cv2.CAP_PROP_FRAME_HEIGHT, resolution[1])
-        logger.info("Camera %d opened at %dx%d", device_id, resolution[0], resolution[1])
-
+        self._cap = None
         self._frame: np.ndarray | None = None
         self._lock = threading.Lock()
         self._running = True
+        self._available = False
+
+        # Thu mo ngay - neu fail, thread se retry
+        self._try_open_capture(log_level=logging.INFO)
 
         self._thread = threading.Thread(
             target=self._update,
@@ -51,45 +60,101 @@ class USBCamera(BaseCamera):
         )
         self._thread.start()
 
+    def _try_open_capture(self, log_level=logging.DEBUG) -> bool:
+        """Thu mo VideoCapture. Return True neu OK. KHONG raise."""
+        try:
+            cap = cv2.VideoCapture(self._device_id)
+            if not cap.isOpened():
+                cap.release()
+                logger.log(
+                    log_level,
+                    "Camera %d: chua mo duoc (device chua cam?)",
+                    self._device_id,
+                )
+                return False
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.resolution[0])
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.resolution[1])
+            with self._lock:
+                # Release cap cu neu co
+                if self._cap is not None:
+                    try:
+                        self._cap.release()
+                    except Exception:
+                        pass
+                self._cap = cap
+                self._available = True
+            logger.info(
+                "Camera %d opened at %dx%d",
+                self._device_id, self.resolution[0], self.resolution[1],
+            )
+            return True
+        except Exception as e:
+            logger.warning("Camera %d open exception: %s", self._device_id, e)
+            return False
+
+    def is_available(self) -> bool:
+        return self._available and self._running
+
     def _reconnect(self) -> bool:
+        """Reconnect logic dung khi cap mo san nhung read fail lien tuc."""
         logger.info("Camera %d: attempting reconnect...", self._device_id)
         try:
-            self._cap.release()
+            with self._lock:
+                if self._cap is not None:
+                    self._cap.release()
+                    self._cap = None
+                self._available = False
         except Exception:
             pass
 
         for attempt in range(1, self.RECONNECT_ATTEMPTS + 1):
             if not self._running:
                 return False
-            cap = cv2.VideoCapture(self._device_id)
-            if cap.isOpened():
-                cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.resolution[0])
-                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.resolution[1])
-                with self._lock:
-                    self._cap = cap
-                logger.info("Camera %d: reconnected (attempt %d)", self._device_id, attempt)
+            if self._try_open_capture(log_level=logging.INFO):
+                logger.info(
+                    "Camera %d: reconnected (attempt %d)",
+                    self._device_id, attempt,
+                )
                 return True
-            cap.release()
-            logger.warning("Camera %d: reconnect attempt %d failed", self._device_id, attempt)
             time.sleep(2 * attempt)
 
-        logger.error("Camera %d: reconnect failed after %d attempts",
-                     self._device_id, self.RECONNECT_ATTEMPTS)
+        logger.error(
+            "Camera %d: reconnect failed after %d attempts, fall back to pending mode",
+            self._device_id, self.RECONNECT_ATTEMPTS,
+        )
         return False
 
     def _update(self) -> None:
         fail_count = 0
         while self._running:
-            ret, frame = self._cap.read()
+            # Pending mode: chua co cap. Periodic thu open lai.
+            if not self._available or self._cap is None:
+                if self._try_open_capture():
+                    fail_count = 0
+                    continue
+                # Cho moi PENDING_RETRY_INTERVAL giay
+                slept = 0.0
+                while slept < self.PENDING_RETRY_INTERVAL and self._running:
+                    time.sleep(0.5)
+                    slept += 0.5
+                continue
+
+            try:
+                ret, frame = self._cap.read()
+            except Exception as e:
+                logger.debug("Camera %d read exception: %s", self._device_id, e)
+                ret, frame = False, None
+
             if not ret:
                 fail_count += 1
                 if fail_count >= self.MAX_CONSECUTIVE_FAILS:
-                    logger.warning("Camera %d: %d consecutive failures, reconnecting...",
-                                   self._device_id, fail_count)
+                    logger.warning(
+                        "Camera %d: %d consecutive failures, reconnecting...",
+                        self._device_id, fail_count,
+                    )
                     if self._reconnect():
                         fail_count = 0
-                    else:
-                        time.sleep(5)
+                    # Neu reconnect fail, _available=False -> vong sau vao pending mode
                 else:
                     time.sleep(0.1)
                 continue
@@ -107,7 +172,14 @@ class USBCamera(BaseCamera):
     def release(self) -> None:
         self._running = False
         self._thread.join(timeout=5.0)
-        self._cap.release()
+        with self._lock:
+            if self._cap is not None:
+                try:
+                    self._cap.release()
+                except Exception:
+                    pass
+                self._cap = None
+            self._available = False
         logger.info("Camera %d released", self._device_id)
 
 
@@ -122,6 +194,7 @@ if __name__ == "__main__":
         while True:
             frame = cam.read()
             if frame is None:
+                time.sleep(0.1)
                 continue
             cv2.imshow("USBCamera 0", frame)
             if cv2.waitKey(1) & 0xFF == ord("q"):

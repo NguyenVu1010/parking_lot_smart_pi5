@@ -22,8 +22,10 @@ camera_manager/
 
 ### `USBCamera(BaseCamera)`
 - `__init__(device_id, resolution)`: mo `cv2.VideoCapture(device_id)`, start daemon thread
-- Auto-reconnect sau `MAX_CONSECUTIVE_FAILS=30` lan fail lien tiep, thu `RECONNECT_ATTEMPTS=3` lan voi exponential backoff
-- Raise `RuntimeError` neu khong mo duoc camera
+- **KHONG raise** neu khong mo duoc -> set `_available=False`, thread se thu open lai moi `PENDING_RETRY_INTERVAL=5s` (graceful: cam vao sau khi app khoi dong se tu nhan)
+- `is_available() -> bool`: True neu cap dang mo + read OK
+- `read()` tra **copy** cua frame buffer (tranh race khi caller mutate); None neu pending mode
+- Auto-reconnect sau `MAX_CONSECUTIVE_FAILS=30` lan fail lien tiep, thu `RECONNECT_ATTEMPTS=3` lan voi exponential backoff. Sau day fall back ve pending mode (period retry)
 
 ### `MockCamera(BaseCamera)`
 - `__init__(images_dir, resolution=(1280,720), fps=2.0)`: load tat ca .jpg/.jpeg/.png/.bmp, cycle qua chung
