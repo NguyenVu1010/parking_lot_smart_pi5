@@ -34,6 +34,14 @@ class BasePlateRecognizer(ABC):
     def _read_plate(self, plate_img: np.ndarray) -> tuple[str, float] | None:
         """Doc ky tu tu anh bien so. Return (text, confidence) hoac None."""
 
+    def read_plate(self, plate_img: np.ndarray) -> tuple[str, float] | None:
+        """Public API doc ky tu tu anh bien so.
+
+        Mac dinh delegate sang `_read_plate`. Subclass co the override neu
+        can pre/post-processing rieng tai bien public.
+        """
+        return self._read_plate(plate_img)
+
     def recognize(self, frame: np.ndarray) -> dict | None:
         """Pipeline: detect -> crop -> OCR -> save.
 

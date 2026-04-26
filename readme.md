@@ -43,7 +43,7 @@ PLsm/
 │   ├── parking_detector/        # BaseParkingDetector + EdgeParkingDetector
 │   ├── servo_controller/        # BaseServoController + PWMServoController + BarrierServo
 │   ├── led_7_segment/           # BaseLEDDisplay + HC595Display (74HC595 daisy-chain)
-│   ├── plate_recognition/       # BasePlateRecognizer + Contour + Tesseract + ONNX
+│   ├── plate_recognition/       # BasePlateRecognizer + Contour + Tesseract + ONNX + YOLOv5 (default)
 │   └── web_ui/                  # Flask dashboard
 ├── database/
 │   ├── CLAUDE.md                # Huong dan sub-agent xu ly database
@@ -212,7 +212,7 @@ Neu mua phai module CC, set `false` trong config.
 | `led_7_segment` | enabled, data_pin, clock_pin, load_pin, num_digits, common_anode, reverse_order | LED 74HC595 daisy-chain |
 | `parking` | total_spots, mode | So cho + che do (all/whitelist) |
 | `detection` | motion_threshold, spot_occupied_threshold, check_interval | Nguong phat hien |
-| `recognition` | backend, detect_model, ocr_model | OCR config (tesseract/onnx) |
+| `recognition` | backend, detect_model, ocr_model, ocr_conf | OCR config (tesseract/onnx/yolov5 - default: yolov5) |
 | `storage` | plates_dir, log_file | Duong dan luu tru |
 | `web` | enabled, host, port | Web dashboard (bat/tat) |
 | `debug` | enabled, test_images, fps | Debug mode: anh test thay camera |
@@ -229,7 +229,8 @@ Neu mua phai module CC, set `false` trong config.
 - Khong dung SQLite, chi dung CSV voi module `csv` cua Python
 - GPIO: dung `gpiozero` lam chinh, fallback stub khi khong co hardware
 - Camera: dung `cv2.VideoCapture` trong thread rieng, auto-reconnect khi mat ket noi
-- OCR: dung Tesseract + pytesseract, nhieu phuong phap preprocessing, ho tro bien 1+2 dong
+- OCR: 3 backend - Yolov5Recognizer (default, PyTorch), TesseractRecognizer, ONNXRecognizer. Tat ca ho tro bien 1+2 dong
+- Setup YOLOv5 backend tren Pi 5: `bash tools/setup_yolov5_pi5.sh` (cai torch CPU + yolov5 package)
 - AI inference: ONNX Runtime cho YOLOv8n model (optional)
 - Cai dat: `pip install --break-system-packages` tren Pi 5 (Bookworm)
 
@@ -248,7 +249,8 @@ Neu mua phai module CC, set `false` trong config.
 | Image Processing | OpenCV 4.10 | apt (python3-opencv) |
 | OCR Engine | Tesseract 5.5 + vie lang pack | apt |
 | OCR Python | pytesseract | pip |
-| AI Inference | ONNX Runtime (optional) | pip |
+| AI Inference (ONNX) | ONNX Runtime (optional, cho ONNXRecognizer) | pip |
+| AI Inference (PyTorch) | torch CPU + yolov5 (default Yolov5Recognizer) | pip via tools/setup_yolov5_pi5.sh |
 | GPIO | gpiozero (co san tren Pi OS) | apt |
 | LED Display | 74HC595 + gpiozero | GPIO truc tiep, khong can driver |
 | Web Dashboard | Flask | pip |

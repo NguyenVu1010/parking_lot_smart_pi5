@@ -43,6 +43,7 @@ PLsm/
 │   ├── servo_controller/        # BaseServoController + PWMServoController + BarrierServo
 │   ├── led_7_segment/           # BaseLEDDisplay + HC595Display (74HC595 daisy-chain)
 │   ├── plate_recognition/       # BasePlateRecognizer + Contour + Tesseract + ONNX
+│   ├── plate_scanner/           # BasePlateScanner + OnDemandPlateScanner (trigger-based)
 │   └── web_ui/                  # Flask dashboard (server.py + templates/ + static/)
 ├── database/
 │   ├── CLAUDE.md                # Huong dan sub-agent xu ly database
@@ -81,10 +82,9 @@ MOG2DirectionDetector phat hien chuyen dong
     |
 Xac dinh huong IN/OUT (2 virtual line: A=200, B=400)
     |
-Chup + nhan dien bien so:
-  - ContourPlateDetector: tim vung bien (4-vertex + bbox fallback)
-  - TesseractRecognizer: 4 preprocessing x 2 PSM modes
-  - Ho tro bien 1 dong (PSM 7) va 2 dong (PSM 6)
+Chup + nhan dien bien so (default: Yolov5Recognizer):
+  - Yolov5Recognizer: 2 nano model .pt (detect plate + detect chars), ho tro 1+2 dong
+  - Tesseract/ONNX: backend thay the (config recognition.backend)
     |
 Kiem tra quyen vao:
   - mode "all": chi can con cho trong
@@ -189,7 +189,7 @@ Module UHMXE-595-2 la **common anode** -> `common_anode: true` trong config.
 | `led_7_segment` | enabled, data_pin, clock_pin, load_pin, num_digits, common_anode, reverse_order | 74HC595 daisy-chain LED |
 | `parking` | total_spots, mode | So cho + che do (all/whitelist) |
 | `detection` | motion_threshold, spot_occupied_threshold, check_interval | Nguong phat hien |
-| `recognition` | backend, detect_model, ocr_model | OCR config (tesseract/onnx) |
+| `recognition` | backend, detect_model, ocr_model, ocr_conf | OCR config (tesseract/onnx/yolov5 - default: yolov5) |
 | `storage` | plates_dir, log_file | Duong dan luu tru |
 | `web` | enabled, host, port | Web dashboard (bat/tat) |
 | `debug` | enabled, test_images, fps | Debug mode: anh test thay camera |
@@ -242,7 +242,8 @@ class RTSPCamera(BaseCamera): ...
 | Image Processing | OpenCV 4.10 | apt (python3-opencv) |
 | OCR Engine | Tesseract 5.5 + vie lang pack | apt |
 | OCR Python | pytesseract | pip |
-| AI Inference | ONNX Runtime (optional) | pip |
+| AI Inference (ONNX) | ONNX Runtime (optional, cho ONNXRecognizer) | pip |
+| AI Inference (PyTorch) | torch CPU + yolov5 (default backend Yolov5Recognizer) | pip via `tools/setup_yolov5_pi5.sh` |
 | GPIO | gpiozero (co san tren Pi OS) | apt |
 | LED Display | 74HC595 daisy-chain + gpiozero (bit-bang MSB, static) | GPIO truc tiep |
 | Web Dashboard | Flask | pip |

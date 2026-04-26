@@ -29,15 +29,20 @@ parking:
   total_spots: 10
   mode: "all"         # "all" hoac "whitelist"
 
+gate:
+  continuous_detection: true   # true = GatePipeline auto detect motion; false = chi trigger qua scanner
+  default_action: "IN"         # action mac dinh khi scanner log: "IN" | "OUT"
+
 detection:
   motion_threshold: 5000
   spot_occupied_threshold: 50
   check_interval: 2   # giay
 
 recognition:
-  backend: "tesseract"       # "tesseract" hoac "onnx"
-  detect_model: "models/plate_detect.onnx"
-  ocr_model: "models/plate_ocr.onnx"
+  backend: "yolov5"          # "tesseract" | "onnx" | "yolov5" (default)
+  detect_model: "data/models/LP_detector_nano_61.pt"
+  ocr_model: "data/models/LP_ocr_nano_62.pt"
+  ocr_conf: 0.60             # confidence threshold cho YOLOv5 OCR
 
 storage:
   plates_dir: "data/plates/"

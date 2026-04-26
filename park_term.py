@@ -16,6 +16,7 @@ from modules.direction_detector import MOG2DirectionDetector
 from modules.led_7_segment import HC595Display
 from modules.parking_detector import EdgeParkingDetector, BaseParkingDetector
 from modules.plate_recognition import create_recognizer
+from modules.plate_scanner import OnDemandPlateScanner
 from modules.servo_controller import BarrierServo
 from modules.web_ui import create_web_app
 
@@ -163,6 +164,9 @@ class ParkTerm:
         self._gate_pipeline = None
         self._parking_pipeline = None
         self._web_app = None
+        self._scanner = None
+        self._recognizer = None
+        self._default_action = "IN"
 
     # ------------------------------------------------------------------
     # Config & Logging
@@ -285,13 +289,36 @@ class ParkTerm:
         # Plate recognizer (dung chung cho gate pipeline + web scan)
         rec_cfg = cfg.get("recognition", {})
         plates_dir = os.path.join(BASE_DIR, cfg["storage"]["plates_dir"])
-        self._recognizer = create_recognizer(
-            backend=rec_cfg.get("backend", "tesseract"),
-            plates_dir=plates_dir,
-        )
+        backend = rec_cfg.get("backend", "tesseract")
+        rec_kwargs = {"plates_dir": plates_dir}
 
-        # Gate pipeline (can cam_gate + servo)
-        if self._cam_gate:
+        if backend in ("yolov5", "onnx"):
+            if "detect_model" in rec_cfg:
+                rec_kwargs["detect_model"] = os.path.join(BASE_DIR, rec_cfg["detect_model"])
+            if "ocr_model" in rec_cfg:
+                rec_kwargs["ocr_model"] = os.path.join(BASE_DIR, rec_cfg["ocr_model"])
+        if backend == "yolov5" and "ocr_conf" in rec_cfg:
+            rec_kwargs["ocr_conf"] = float(rec_cfg["ocr_conf"])
+
+        self._recognizer = create_recognizer(backend=backend, **rec_kwargs)
+
+        # Plate scanner (trigger-based, dung cho web /api/plate/scan + IR sensor + manual)
+        # Luon init neu co camera + recognizer, doc lap voi GatePipeline.
+        gate_cfg = cfg.get("gate", {})
+        self._default_action = gate_cfg.get("default_action", "IN")
+        if self._cam_gate and self._recognizer:
+            self._scanner = OnDemandPlateScanner(
+                camera=self._cam_gate,
+                recognizer=self._recognizer,
+                db=self._db,
+            )
+            self._logger.info("PlateScanner: SAN SANG (trigger-based)")
+        else:
+            self._scanner = None
+
+        # Gate pipeline continuous (MOG2 motion detect): chi init neu enabled
+        continuous = gate_cfg.get("continuous_detection", True)
+        if self._cam_gate and continuous:
             dir_cfg = cfg["direction"]
             direction_detector = MOG2DirectionDetector(
                 line_a_y=dir_cfg["line_a_y"],
@@ -307,6 +334,12 @@ class ParkTerm:
                 db=self._db,
                 mode=cfg["parking"]["mode"],
                 stop_event=self._stop_event,
+            )
+            self._logger.info("GatePipeline: SAN SANG (continuous motion detect)")
+        elif self._cam_gate and not continuous:
+            self._logger.info(
+                "GatePipeline: TAT (gate.continuous_detection=false). "
+                "Plate scan chi qua trigger (HTTP /api/plate/scan, IR sensor...)"
             )
 
         # Parking pipeline (can cam_overview)
@@ -337,6 +370,7 @@ class ParkTerm:
                 config=cfg,
                 gate_pipeline=self._gate_pipeline,
                 recognizer=self._recognizer,
+                scanner=self._scanner,
             )
             self._web_host = web_cfg.get("host", "0.0.0.0")
             self._web_port = web_cfg.get("port", 5000)

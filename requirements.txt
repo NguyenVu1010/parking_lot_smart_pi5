@@ -8,6 +8,13 @@ pytesseract>=0.3.10
 # === AI Inference (cho YOLOv8n plate detection ONNX) ===
 onnxruntime>=1.17.0
 
+# === YOLOv5 backend (default, dung 2 nano model .pt) ===
+# Tren Pi 5 phai cai torch CPU truoc qua tools/setup_yolov5_pi5.sh
+# vi torch khong co official wheel cho Pi OS - se cai community wheel
+# torch>=2.1
+# torchvision>=0.16
+yolov5>=7.0.13
+
 # === Camera Pi 5 (libcamera backend) ===
 picamera2>=0.3.19
 
