@@ -4,7 +4,10 @@
 # YOLOv5 backend (default) extra: bash tools/setup_yolov5_pi5.sh
 
 # === Image processing ===
-opencv-python-headless>=4.9.0
+# Pi 5 Bookworm: dung apt python3-opencv (setup.sh da cai). Pip wheel ~29MB
+# tu PyPI hay timeout tren mang yeu - bo qua de tranh download fail.
+# Neu may dev (laptop x86) khong co apt python3-opencv, uncomment dong duoi:
+# opencv-python-headless>=4.9.0
 numpy>=1.24.0
 
 # === OCR backend: Tesseract (fallback) ===

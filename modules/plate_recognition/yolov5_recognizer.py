@@ -70,7 +70,7 @@ class Yolov5Recognizer(BasePlateRecognizer):
         except ImportError as e:
             logger.error(
                 "Yolov5Recognizer: thieu package 'yolov5'/'torch'. "
-                "Chay 'bash tools/setup_yolov5_pi5.sh'. Error: %s", e,
+                "Chay 'bash setup.sh' (hoac chi torch+yolov5). Error: %s", e,
             )
             return False
 

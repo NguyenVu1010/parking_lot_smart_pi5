@@ -69,9 +69,8 @@ parking_lot_smart_pi5/
 ├── readme.md                     # File nay - user-facing doc
 ├── main.py                       # Entry point -> ParkTerm().run()
 ├── park_term.py                  # Orchestrator: 2-gate IR-driven + Parking + Web
-├── parking_lot.service           # Systemd unit template (cai qua tools/install_systemd.sh)
 ├── requirements.txt
-├── setup.sh                      # System setup (apt + pip --break-system-packages + yolov5)
+├── setup.sh                      # All-in-one: apt + pip + yolov5 + udev camera + systemd
 ├── run_tests.sh                  # 14 file test (~100+ tests)
 ├── config/
 │   ├── CLAUDE.md
@@ -99,9 +98,9 @@ parking_lot_smart_pi5/
 │   ├── test_images/              # Anh test cho debug mode
 │   └── models/                   # YOLOv5 nano models (.pt)
 ├── tools/
-│   ├── setup_yolov5_pi5.sh           # Cai torch CPU + yolov5 (goi tu setup.sh)
-│   ├── install_systemd.sh            # Cai parking_lot.service + enable auto-start
-│   ├── generate_test_images.py
+│   ├── generate_synthetic_parking_data.py  # Sinh data train CNN parking detector
+│   ├── train_parking_classifier.py         # Train MobileNetV3-Small
+│   ├── generate_test_images.py             # Anh test bien so cho debug mode
 │   ├── compare_recognizers.py
 │   ├── test_hc595_hardware.py
 │   ├── test_lcd_hardware.py
@@ -248,16 +247,29 @@ Bit-bang MSB qua `gpiozero.DigitalOutputDevice`. Static, KHONG multiplex.
 
 ## Cai dat & Chay
 
-### One-shot setup (Pi 5 Bookworm, system Python)
+### One-shot setup (Pi 5 Bookworm)
+
+`setup.sh` lam tat ca trong 1 file: apt deps + pip + YOLOv5 (torch CPU) +
+udev camera mapping + systemd auto-start + verify. Idempotent.
 
 ```bash
-# Cai TAT CA: apt deps + tesseract + pip requirements + YOLOv5 + verify.
-# Idempotent (chay lai an toan).
 bash setup.sh
+# -> tu dong: apt + pip + yolov5 + verify imports
+# -> hoi: cai udev camera mapping? [y/N]      (can sudo, huong dan neu chua)
+# -> hoi: cai systemd auto-start?     [y/N]
 
-# Tuy chon:
-#   bash setup.sh --skip-yolo   # bo qua YOLOv5 (dung tesseract/onnx backend)
-#   bash setup.sh --skip-apt    # nhanh hon khi tai-cai (giu apt cu)
+# Cac phase rieng le (chay khi can):
+sudo bash setup.sh --udev               # CHI map cong USB camera (interactive wizard)
+bash setup.sh --udev-show               # xem mapping camera hien tai (khong can sudo)
+sudo bash setup.sh --udev-uninstall     # go udev rule
+sudo bash setup.sh --systemd            # CHI cai/restart systemd
+sudo bash setup.sh --systemd-uninstall  # go systemd
+sudo bash setup.sh --systemd --user pi5 # override user (default = $SUDO_USER)
+
+# Skip flag:
+bash setup.sh --minimal                 # apt+pip+yolov5, KHONG hoi udev/systemd
+bash setup.sh --skip-yolo               # khong cai YOLOv5 (dung tesseract/onnx)
+bash setup.sh --skip-apt --skip-yolo    # chi pip (nhanh khi re-setup)
 ```
 
 ### Chay manual (test truoc khi cai systemd)
@@ -272,18 +284,19 @@ python3 main.py
 
 `/dev/video0/2/4` shuffle khi reboot/hotplug -> dan toi camera "lan role".
 Pi 5 co 4 cong USB vat ly (2x USB 3.0 + 2x USB 2.0), moi cong co duong
-kernel path **on dinh**. Dung udev rule fix cong USB -> symlink role:
+kernel path **on dinh**. Phase `--udev` cua `setup.sh` sinh udev rule
+fix cong USB -> symlink role:
 
 ```bash
-sudo bash tools/setup_camera_udev.sh
+sudo bash setup.sh --udev
 # Quy trinh interactive:
 # - Rut tat ca camera ra
 # - Cam tung camera vao cong ban muon dung lam gate_in / gate_out / overview
-# - Script doc KERNELS path cua moi cong, sinh /etc/udev/rules.d/99-parking-cameras.rules
+# - Script doc KERNELS path, sinh /etc/udev/rules.d/99-parking-cameras.rules
 # - Symlink xuat hien: /dev/cam_gate_in / cam_gate_out / cam_overview
 
-sudo bash tools/setup_camera_udev.sh --show       # xem mapping hien tai
-sudo bash tools/setup_camera_udev.sh --uninstall  # go bo rule
+bash setup.sh --udev-show          # xem mapping hien tai (khong can sudo)
+sudo bash setup.sh --udev-uninstall  # go bo rule
 ```
 
 Sau khi setup, `config/config.yaml` da default tro toi symlink:
@@ -355,8 +368,8 @@ sudo journalctl -u parking_lot -f | grep -i "cnn\|parking_detector"
 ### Cai systemd auto-start (KHUYEN NGHI cho production)
 
 ```bash
-sudo bash tools/install_systemd.sh
-# Hoac chi dinh user: sudo bash tools/install_systemd.sh --user pi5
+sudo bash setup.sh --systemd
+# Hoac chi dinh user: sudo bash setup.sh --systemd --user pi5
 
 # Quan ly:
 sudo systemctl status parking_lot         # trang thai
@@ -366,11 +379,12 @@ sudo journalctl -u parking_lot -f         # live log (Ctrl+C de thoat)
 tail -f logs/app.log                      # app log
 
 # Go bo:
-sudo bash tools/install_systemd.sh --uninstall
+sudo bash setup.sh --systemd-uninstall
 ```
 
-Service co `Restart=always` + `RestartSec=5` -> tu khoi dong khi crash hoac
-mat dien reboot. Stop dung `SIGTERM` voi `TimeoutStopSec=30s` du cho
+Service unit duoc inline trong `setup.sh` (khong can file `.service` rieng).
+`Restart=always` + `RestartSec=5` -> tu khoi dong khi crash hoac mat dien
+reboot. Stop dung `SIGTERM` voi `TimeoutStopSec=30s` du cho
 `ParkTerm._cleanup()` dong barrier + tat LED + release camera.
 
 ## Test
@@ -386,7 +400,7 @@ bash run_tests.sh   # 15 file, ~188 tests, tat ca PASS tren may dev (stub)
 | Image Processing | OpenCV 4.10 (headless) | apt python3-opencv |
 | OCR Engine fallback | Tesseract 5.5 + vie lang pack | apt |
 | OCR Python fallback | pytesseract | pip |
-| AI Inference (default) | torch CPU + yolov5 | `tools/setup_yolov5_pi5.sh` |
+| AI Inference (default) | torch CPU + yolov5 | `setup.sh` (phase yolov5) |
 | AI Inference (alt) | ONNX Runtime | pip |
 | GPIO | gpiozero | apt |
 | LED | 74HC595 daisy-chain (bit-bang MSB, static) | GPIO truc tiep |

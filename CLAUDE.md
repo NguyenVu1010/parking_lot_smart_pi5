@@ -118,13 +118,15 @@ parking_lot_smart_pi5/
 │       └── LP_ocr_nano_62.pt
 ├── tools/                        # CLI tools (chay tay)
 │   ├── CLAUDE.md
-│   ├── setup_yolov5_pi5.sh
+│   ├── generate_synthetic_parking_data.py
+│   ├── train_parking_classifier.py
 │   ├── generate_test_images.py
 │   ├── compare_recognizers.py
 │   ├── test_hc595_hardware.py
 │   ├── test_lcd_hardware.py
 │   ├── test_gate_cluster_hardware.py
 │   └── test_gate_scenarios.py
+│   # Setup yolov5 + udev camera + systemd da gom vao setup.sh o root
 ├── tests/                        # 14 file, ~100+ tests
 │   └── ... (xem `run_tests.sh`)
 └── logs/
@@ -265,7 +267,7 @@ Mo rong = them file ke thua base, KHONG sua impl cu.
 | Image Processing | OpenCV 4.10 (headless) | apt python3-opencv hoac pip opencv-python-headless |
 | OCR Engine (fallback) | Tesseract 5.5 + vie lang pack | apt |
 | OCR Python (fallback) | pytesseract | pip |
-| AI Inference (default) | torch CPU + yolov5 | pip via `tools/setup_yolov5_pi5.sh` |
+| AI Inference (default) | torch CPU + yolov5 | pip via `setup.sh` (phase yolov5) |
 | AI Inference (alt) | ONNX Runtime | pip |
 | GPIO | gpiozero | apt |
 | LED 7-doan | 74HC595 daisy-chain (bit-bang MSB, static) | GPIO truc tiep |
@@ -297,22 +299,18 @@ Mo rong = them file ke thua base, KHONG sua impl cu.
 ## Cai dat & Chay
 
 ```bash
-# 1. System pkg + tesseract
+# 1. All-in-one (apt + pip + yolov5 + verify, prompt udev + systemd)
 bash setup.sh
 
-# 2. YOLOv5 backend (DEFAULT)
-bash tools/setup_yolov5_pi5.sh
-
-# 3. Flask, pyyaml, picamera2 ...
-pip install --break-system-packages -r requirements.txt
-
-# 4. Chay
+# 2. Chay
 python3 main.py
-# (neu cai trong venv): ./venv/bin/python main.py
 
-# 5. Web
+# 3. Web
 http://192.168.1.26:5000
 ```
+
+Sub-phase: `--minimal` (skip udev/systemd), `--skip-apt/--skip-yolo`,
+`--udev / --udev-show / --udev-uninstall`, `--systemd / --systemd-uninstall`.
 
 ## Luu y quan trong
 
@@ -331,17 +329,20 @@ http://192.168.1.26:5000
 
 ## Deploy + bao mat
 
-- **Setup**: `bash setup.sh` cai tat ca apt + pip + YOLOv5 + verify (idempotent).
-  Args: `--skip-yolo`, `--skip-apt`.
-- **Fix cong USB camera (RECOMMENDED)**: `sudo bash tools/setup_camera_udev.sh`
+`setup.sh` la 1 file lam tat ca (apt + pip + YOLOv5 + udev camera + systemd
++ verify). Idempotent.
+
+- **Full setup (interactive)**: `bash setup.sh` -> cai apt+pip+yolov5,
+  prompt cai udev + systemd.
+- **Fix cong USB camera (RECOMMENDED)**: `sudo bash setup.sh --udev`
   -> sinh `/etc/udev/rules.d/99-parking-cameras.rules` map USB physical port
   (KERNELS path) -> `/dev/cam_gate_in / cam_gate_out / cam_overview` symlinks.
-  Reboot/hotplug an toan, khong shuffle role. `--show` xem trang thai,
-  `--uninstall` go bo. Khi cam vao cong sai -> symlink khong xuat hien ->
+  Reboot/hotplug an toan, khong shuffle role. `--udev-show` xem trang thai,
+  `--udev-uninstall` go bo. Cam vao cong sai -> symlink khong xuat hien ->
   app warn + camera o pending mode.
-- **Auto-start**: `sudo bash tools/install_systemd.sh` cai
-  `parking_lot.service` (Restart=always, TimeoutStopSec=30s du cho cleanup
-  barrier + LED + camera). Go bo: `sudo bash tools/install_systemd.sh --uninstall`.
+- **Auto-start**: `sudo bash setup.sh --systemd` cai service unit
+  (inline trong setup.sh, Restart=always, TimeoutStopSec=30s du cho cleanup
+  barrier + LED + camera). Go bo: `sudo bash setup.sh --systemd-uninstall`.
 - **Bao mat**: Web Flask KHONG co auth tren cac endpoint thay doi state:
   `/api/gates/*/open|close|toggle`, `/api/barrier/*`, `/api/mode` PUT,
   `/api/vehicles` POST/DELETE, `/api/store/clear`, `/api/ir/*/trigger`.

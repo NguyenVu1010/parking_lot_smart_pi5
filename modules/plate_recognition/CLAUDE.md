@@ -52,7 +52,7 @@ plate_recognition/
 - Thread-safe via `threading.Lock` (PyTorch model KHONG inherently thread-safe)
 - Graceful: thieu deps/model -> log error, set `_available=False`, recognize() tra None
 - Hieu nang Pi 5: ~0.5-1 FPS full pipeline, RAM ~600MB voi 2 model nano
-- Setup: `bash tools/setup_yolov5_pi5.sh` (cai torch CPU + yolov5 package)
+- Setup: `bash setup.sh` (phase yolov5 cai torch CPU + yolov5 package)
 - Helpers o `_yolov5_helpers.py`:
   - `deskew(img, change_contrast, center_thres)`: CLAHE + Hough lines + rotate
   - `parse_plate_from_chars(yolo_results)`: phan biet 1-dong / 2-dong, sort theo x

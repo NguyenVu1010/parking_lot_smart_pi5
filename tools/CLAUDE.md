@@ -4,6 +4,10 @@
 Thu muc nay chua cac script tien ich ho tro phat trien va debug.
 Khong phai module chinh - khong duoc import boi he thong khi chay.
 
+**Luu y**: cac script setup he thong (yolov5, camera udev, systemd) DA GOM
+vao `setup.sh` o root repo (1 file lam tat ca). Tools day chi con script
+sinh data + train CNN + test hardware + anh test debug.
+
 ## Files
 
 ### generate_synthetic_parking_data.py
@@ -24,17 +28,6 @@ Khong phai module chinh - khong duoc import boi he thong khi chay.
 - Train transfer learning: backbone frozen 3 epoch dau, sau do unfreeze
   toan bo + lr giam 10x.
 - Pipeline tu dong: synthetic data -> train -> export TorchScript.
-
-### setup_camera_udev.sh
-- Interactive: map cong USB vat ly cua Pi 5 -> symlink role
-  (`/dev/cam_gate_in / cam_gate_out / cam_overview`).
-- Sinh `/etc/udev/rules.d/99-parking-cameras.rules` voi
-  `SUBSYSTEM=="video4linux", KERNELS=="X-Y.Z", SYMLINK+="cam_<role>"`.
-- Quy trinh: rut tat ca cam, lan luot cam tung cam vao cong USB muon dung
-  cho moi role -> script doc KERNELS path -> ghi rule.
-- Args: `--show` (xem mapping hien tai), `--uninstall` (go bo rule).
-- Yeu cau sudo (ghi `/etc/udev/rules.d/`).
-- Sau khi setup: sua `config/config.yaml` `device_id: /dev/cam_<role>`.
 
 ### generate_test_images.py
 - Tao anh test 1280x720 voi bien so xe Vietnam gia

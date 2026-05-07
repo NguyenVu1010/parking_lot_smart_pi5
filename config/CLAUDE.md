@@ -54,7 +54,7 @@ Vi du tat ca hop le:
 - `device_id` camera ho tro 2 dang:
   - **str path** (KHUYEN NGHI): `/dev/cam_gate_in` / `cam_gate_out` /
     `cam_overview` - on dinh theo cong USB vat ly khi dung udev rule
-    (chay `sudo bash tools/setup_camera_udev.sh` 1 lan)
+    (chay `sudo bash setup.sh --udev` 1 lan)
   - **int** (legacy): `0`, `2`, `4` - V4L2 index, shuffle khi reboot/hotplug
 - Resolution: 640x480 / 1280x720 / 1920x1080
 - `safety_hold_on_obstacle: true` cho gate_in (tranh ket xe), `false` cho

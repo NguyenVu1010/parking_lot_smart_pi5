@@ -8,7 +8,7 @@ cameras:
   # device_id ho tro 2 dang:
   #   - int   : V4L2 index (0, 2, 4) - thay doi khi reboot/hotplug, KHONG khuyen nghi
   #   - str   : path tuyet doi - ON DINH theo cong USB vat ly khi dung udev rule
-  #             (chay `sudo bash tools/setup_camera_udev.sh` 1 lan de cai dat)
+  #             (chay `sudo bash setup.sh --udev` 1 lan de cai dat)
   #
   # Default dung symlink /dev/cam_<role> tu udev. Neu chua chay setup script,
   # doi tam ve int (vd 0/2/4) hoac chay setup script.
