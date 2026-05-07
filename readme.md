@@ -1,212 +1,223 @@
-# PLsm - He thong bai do xe thong minh
+# PLsm - He thong bai do xe thong minh (2-gate)
 
 ## Moi truong phat trien
 
-Thu muc nay (`/home/nguyen1/pi5/workspace/PLsm/`) duoc mount truc tiep voi Raspberry Pi 5 qua SSHFS.
-Code duoc edit tren may local nhung chay truc tiep tren Pi 5 - moi thay doi file se co hieu luc ngay tren Pi.
-SSH: `ssh pi5@raspberrypi.local` | IP: `192.168.1.26`
-Doc `logs/app.log` de theo doi hoat dong he thong dang chay tren Pi.
+Thu muc nay duoc mount voi Raspberry Pi 5 qua SSHFS. Code edit tren may local
+nhung chay truc tiep tren Pi 5. SSH: `ssh pi5@raspberrypi.local` |
+IP: `192.168.1.26` | Web: `http://192.168.1.26:5000` | Log: `logs/app.log`.
 
 ## Tong quan
 
-He thong bai do xe thong minh chay tren Raspberry Pi 5 voi:
-- 2 USB camera (1 camera cong vao/ra, 1 camera toan canh) - co the bat/tat tung camera
-- Servo motor PWM dieu khien barrier (BarrierServo + MultiServoController cho N servo)
-- LED 7 doan qua chuoi **74HC595 daisy-chain** (static, khong multiplex) - moi
-  digit co chip rieng, chi 3 GPIO du dieu khien ca chuoi
-- **IR sensor FC-51** (cam bien tiem can) trigger luong scan tu dong khi xe vao
-- Nhan dien bien so VN voi 3 backend (default: **Yolov5Recognizer** PyTorch + 2
-  nano model .pt; alternatives: TesseractRecognizer, ONNXRecognizer). Ho tro
-  bien 1 dong va 2 dong
-- Trigger-based plate scanner (`OnDemandPlateScanner`): goi 1 lan -> 1 ket qua,
-  dung cho HTTP API + IR sensor + button GPIO
-- Phat hien cho trong/da do bang xu ly anh (edge detection trong ROI)
-- Luu tru CSV tren the nho SD (khong dung SQLite)
-- 10 cho do (A1-A5, B1-B5), co che do whitelist + cho tat ca vao
-- 1 camera cong quan ly ca VAO va RA (phat hien huong di)
-- Web dashboard Flask truy cap qua LAN (http://192.168.1.26:5000) voi
-  realtime IR status, button manual trigger, debug modal hien YOLO bbox + OCR
-- Che do debug: dung anh test thay camera that
-- Graceful degradation: ca camera/servo/LED/IR/LCD chay stub mode khi thieu
-  hardware -> app chay binh thuong, tu nhan thiet bi khi cam vao
+He thong bai do xe thong minh chay tren Raspberry Pi 5 voi **2 cong vat ly
+doc lap song song**:
 
-## Kien truc
+- **Cong VAO (`gate_in`)**: 1 USB cam + servo barrier + IR FC-51 + LED do/xanh
+- **Cong RA (`gate_out`)**: 1 USB cam + servo + IR + LED do/xanh
+- **Camera toan canh (`overview`)** (optional): theo doi 10 cho do.
+  Vung ROI cua moi cho do la **polygon (>=3 dinh)** - cau hinh truc tiep
+  qua web (tab "Map editor"): cham diem de ve, keo dinh de chinh.
+- **LED 7 doan** qua chuoi 74HC595 daisy-chain (3 GPIO du chuoi N module) -
+  hien so cho trong
+- **LCD I2C 16x2** (HD44780 + PCF8574, optional): hien text chi tiet
+
+Hoat dong **event-driven**: IR sensor cua moi cong trigger -> handler scan
+plate -> kiem tra mode (`all` hoac `whitelist`) -> `cluster.open()`
+(auto-close sau hold_time). KHONG dung MOG2 direction detect (he cu 1-cong);
+KHONG can polling thread cho gate.
+
+Backend OCR: **Yolov5Recognizer** PyTorch + 2 nano model `.pt` (default).
+Alternatives: Tesseract, ONNX Runtime. Ho tro bien 1 dong va 2 dong.
+
+CSV tren the nho SD (KHONG dung SQLite). 10 cho do (A1-A5, B1-B5).
+Web Flask qua LAN voi MJPEG cho ca 2 cong, manual control per-gate, debug
+modal hien YOLO bbox + OCR. Auto retention xoa log + anh cu.
+
+**Graceful degradation**: cam/servo/LED/IR/LCD chay stub khi thieu hardware.
+
+## Kien truc luong
 
 ```
-PLsm/
-├── CLAUDE.md                    # File nay - mo ta toan bo du an
-├── main.py                      # Entry point -> ParkTerm().run()
-├── park_term.py                 # Orchestrator: GatePipeline + ParkingPipeline + WebThread
-├── .claude/
-│   └── settings.json            # Quyen va rule cho Claude
-├── config/
-│   ├── CLAUDE.md                # Huong dan sub-agent xu ly config
-│   ├── config.yaml              # Cau hinh he thong (camera, servo, display, web, debug)
-│   └── parking_map.json         # Toa do ROI 10 cho do (A1-A5, B1-B5)
-├── modules/                     # Moi module = 1 subdir voi base.py (ABC) + impl
-│   ├── CLAUDE.md
-│   ├── __init__.py
-│   ├── camera_manager/          # BaseCamera + USBCamera + MockCamera
-│   ├── direction_detector/      # BaseDirectionDetector + MOG2DirectionDetector
-│   ├── parking_detector/        # BaseParkingDetector + EdgeParkingDetector
-│   ├── servo_controller/        # BaseServoController + PWMServoController + BarrierServo
-│   ├── led_7_segment/           # BaseLEDDisplay + HC595Display (74HC595 daisy-chain)
-│   ├── plate_recognition/       # BasePlateRecognizer + Contour + Tesseract + ONNX + YOLOv5 (default)
-│   ├── plate_scanner/           # BasePlateScanner + OnDemandPlateScanner + IRTriggerHandler
-│   ├── gate_cluster/            # GateCluster (servo + IR sensor + 2 LED) + MultiGateController
-│   ├── lcd_display/             # I2CLCD (HD44780 + PCF8574) - optional
-│   └── web_ui/                  # Flask dashboard
-├── database/
-│   ├── CLAUDE.md                # Huong dan sub-agent xu ly database
-│   ├── __init__.py
-│   └── db_manager.py            # DatabaseManager - CSV CRUD, thread-safe
-├── data/
-│   ├── vehicles.csv             # Whitelist xe dang ky
-│   ├── parking_log.csv          # Log vao/ra
-│   ├── parking_spots.csv        # Trang thai cho do
-│   ├── plates/                  # Anh bien so xe da crop
-│   ├── test_images/             # Anh test cho debug mode
-│   └── image/                   # Anh mau/tham khao
-├── tools/
-│   ├── generate_test_images.py  # Tao anh test voi bien so gia
-│   ├── test_hc595_hardware.py   # Hardware test HC595 (9 pattern, CLI)
-│   ├── setup_yolov5_pi5.sh      # Cai torch CPU + yolov5 cho YOLOv5 backend
-│   └── compare_recognizers.py   # So sanh 3 backend tren 1 anh / thu muc
-├── tests/
-│   ├── test_db.py               # Database (5 tests)
-│   ├── test_detection.py        # Direction + parking (7 tests)
-│   ├── test_hardware.py         # Servo + LED smoke (6 tests)
-│   ├── test_plate.py            # Plate recognition (6 tests)
-│   ├── test_pipeline.py         # Pipeline integration (9 tests)
-│   ├── test_led_hc595.py        # HC595 driver robustness + protocol (16 tests)
-│   ├── test_camera.py           # USBCamera graceful + MockCamera (7 tests)
-│   ├── test_plate_scanner.py    # OnDemandPlateScanner trigger flow (12 tests)
-│   ├── test_yolov5_recognizer.py # Yolov5Recognizer + helpers (11 tests)
-│   ├── test_ir_trigger.py       # IRTriggerHandler logic (14 tests)
-│   ├── test_lcd.py              # I2CLCD protocol (4 tests)
-│   ├── test_servo.py            # Servo + multi controller (29 tests)
-│   └── test_gate_cluster.py     # GateCluster + IR + LED (multi tests)
-├── logs/
-│   └── app.log                  # RotatingFileHandler (2MB x 5 backup)
+                 gate_in (VAO)                     gate_out (RA)
+                 -------------                     -------------
+USB cam (device 0)                               USB cam (device 2)
+       │                                                │
+IR sensor (xe toi)                               IR sensor (xe toi)
+       │ (gpiozero callback)                            │ (gpiozero callback)
+GateCluster._on_ir_triggered                     GateCluster._on_ir_triggered
+       │                                                │
+IRTriggerHandler(action="IN")                    IRTriggerHandler(action="OUT")
+   - cooldown 3s                                    - cooldown 3s
+   - OnDemandPlateScanner                           - OnDemandPlateScanner
+   - mode check (all|whitelist)                     - mode check
+   - DB log_entry("IN")                             - DB log_entry("OUT")
+   - cluster.open()                                 - cluster.open()
+        servo + LED xanh                                servo + LED xanh
+        + Timer(hold_time) -> auto close                + Timer(hold_time) -> auto close
+
+
+   ParkingThread (poll 2s):  cam_overview -> EdgeParkingDetector -> spots CSV
+                                          -> HC595Display.show_number(free)
+   WebThread:                Flask 0.0.0.0:5000 (REST + 4 MJPEG stream)
+   RetentionThread:          interval 24h -> xoa log + anh > 30 ngay
+```
+
+## Cau truc thu muc
+
+```
+parking_lot_smart_pi5/
+├── CLAUDE.md                     # Mo ta toan bo du an cho AI assistant
+├── readme.md                     # File nay - user-facing doc
+├── main.py                       # Entry point -> ParkTerm().run()
+├── park_term.py                  # Orchestrator: 2-gate IR-driven + Parking + Web
+├── parking_lot.service           # Systemd unit template (cai qua tools/install_systemd.sh)
 ├── requirements.txt
-├── setup.sh
-└── run_tests.sh
+├── setup.sh                      # System setup (apt + pip --break-system-packages + yolov5)
+├── run_tests.sh                  # 14 file test (~100+ tests)
+├── config/
+│   ├── CLAUDE.md
+│   ├── config.yaml               # cameras (3) + gates (2) + led + parking + recognition
+│   └── parking_map.json          # Toa do ROI 10 cho do
+├── modules/                      # 10 module: subdir + base.py (ABC) + impl
+│   ├── camera_manager/           # BaseCamera + USBCamera + MockCamera
+│   ├── direction_detector/       # MOG2 (LEGACY, khong dung default)
+│   ├── parking_detector/         # EdgeParkingDetector
+│   ├── servo_controller/         # PWMServoController + BarrierServo + MultiServoController
+│   ├── led_7_segment/            # HC595Display (74HC595 daisy-chain)
+│   ├── plate_recognition/        # Tesseract + ONNX + YOLOv5 + factory
+│   ├── plate_scanner/            # OnDemandPlateScanner + IRTriggerHandler
+│   ├── gate_cluster/             # GateCluster (servo+IR+2LED) + MultiGateController
+│   ├── lcd_display/              # I2CLCD (HD44780 + PCF8574, optional)
+│   └── web_ui/                   # Flask dashboard cho 2 cong
+├── database/
+│   ├── db_manager.py             # CSV CRUD, thread-safe
+│   └── retention.py              # RetentionScheduler
+├── data/
+│   ├── vehicles.csv              # Whitelist
+│   ├── parking_log.csv           # Log vao/ra
+│   ├── parking_spots.csv         # Trang thai cho
+│   ├── plates/                   # Anh bien so da crop
+│   ├── test_images/              # Anh test cho debug mode
+│   └── models/                   # YOLOv5 nano models (.pt)
+├── tools/
+│   ├── setup_yolov5_pi5.sh           # Cai torch CPU + yolov5 (goi tu setup.sh)
+│   ├── install_systemd.sh            # Cai parking_lot.service + enable auto-start
+│   ├── generate_test_images.py
+│   ├── compare_recognizers.py
+│   ├── test_hc595_hardware.py
+│   ├── test_lcd_hardware.py
+│   ├── test_gate_cluster_hardware.py
+│   └── test_gate_scenarios.py
+├── tests/                        # 14 file, ~100+ tests
+│   ├── test_db.py
+│   ├── test_retention.py
+│   ├── test_camera.py
+│   ├── test_detection.py
+│   ├── test_hardware.py
+│   ├── test_servo.py
+│   ├── test_led_hc595.py
+│   ├── test_lcd.py
+│   ├── test_gate_cluster.py
+│   ├── test_ir_trigger.py
+│   ├── test_plate.py
+│   ├── test_plate_scanner.py
+│   ├── test_yolov5_recognizer.py
+│   └── test_pipeline.py
+└── logs/
+    └── app.log                   # RotatingFileHandler (2MB x 5 backup)
 ```
 
-## 3 Thread chinh (chay song song)
+## Threads chay song song
 
-### Thread 1: GateThread (Camera cong)
-```
-Doc frame tu camera cong (hoac MockCamera khi debug)
-    |
-Phat hien chuyen dong (BackgroundSubtractorMOG2)
-    |
-Xac dinh huong IN/OUT (2 virtual line: A=200, B=400)
-    |
-Chup + nhan dien bien so (default Yolov5Recognizer):
-  - YOLOv5n nano detect plate region (.pt)
-  - YOLOv5n nano detect chars + parser 1-dong/2-dong
-    |
-Kiem tra quyen vao:
-  - mode "all": chi can con cho trong
-  - mode "whitelist": kiem tra vehicles.csv
-    |
-Mo/Dong servo barrier (tu dong dong sau hold_time giay)
-    |
-Ghi parking_log.csv + luu anh bien so vao data/plates/
-```
-
-**LUONG TRIGGER-BASED (moi)** - khi co IR sensor / button GPIO / HTTP trigger:
-```
-IR sensor activated (xe vao tam)
-    |
-IRTriggerHandler.__call__()
-    |
-Cooldown check (default 3s) -> bo qua neu trigger qua nhanh
-    |
-OnDemandPlateScanner.scan_now() -> camera.read() + recognize()
-    |
-Mode check: "all" hoac "whitelist" (db.is_whitelisted)
-    |
-Allowed -> db.log_entry + barrier.open_barrier()
-Denied  -> log warning, KHONG mo
-```
-
-### Thread 2: ParkingThread (Camera toan canh)
-```
-Doc frame camera toan canh moi 2 giay
-    |
-Phan tich ROI tung cho do (doc parking_map.json - 10 spots)
-    |
-Dem so cho trong/da do (Canny edge density trong ROI)
-    |
-Cap nhat parking_spots.csv
-    |
-HC595Display.show_number(free) hien so cho trong (static, daisy-chain)
-```
-
-### Thread 3: WebThread (Flask Dashboard)
-```
-Flask server chay tren 0.0.0.0:5000
-    |
-REST API: status, spots, log, vehicles CRUD, barrier, mode, plate scan
-    |
-MJPEG stream: /video/gate, /video/gate/detect, /video/overview
-    |
-Dashboard: real-time polling moi 2-5 giay
-```
+| Thread | Role | Cycle |
+|--------|------|-------|
+| gpiozero callback (gate_in IR) | scan + open gate_in | event-driven |
+| gpiozero callback (gate_out IR) | scan + open gate_out | event-driven |
+| ParkingThread | overview cam -> spots -> HC595 LED | poll 2s |
+| WebThread | Flask REST + 4 MJPEG stream | request-driven |
+| RetentionThread | xoa log + anh cu | poll 24h |
+| GateCluster Timer | auto-close sau hold_time | one-shot |
+| USBCamera reader (per cam) | doc frame, auto-reconnect | continuous |
 
 ## Web Dashboard API
 
+### Per-gate
 | Route | Method | Chuc nang |
 |-------|--------|-----------|
 | `/` | GET | Dashboard HTML |
-| `/api/status` | GET | Trang thai he thong (free, total, mode, cameras) |
-| `/api/spots` | GET | Trang thai tat ca cho do |
-| `/api/log` | GET | Lich su vao/ra (limit=30) |
-| `/api/active` | GET | Xe dang trong bai |
-| `/api/vehicles` | GET | Danh sach whitelist |
-| `/api/vehicles` | POST | Them xe vao whitelist |
-| `/api/vehicles/<plate>` | DELETE | Xoa xe khoi whitelist |
-| `/api/barrier/open` | POST | Mo barrier thu cong |
-| `/api/barrier/close` | POST | Dong barrier thu cong |
-| `/api/mode` | GET/PUT | Doc/doi che do (all/whitelist) |
-| `/api/plate/scan` | POST | Trigger scan qua scanner: camera + recognize + DB log + b64. Query `?action=IN\|OUT&log=true\|false` |
-| `/api/plate/scan/debug` | POST | Detailed debug: raw frame + tat ca YOLO bbox (threshold 0.10) + 4 OCR attempts trace |
-| `/api/plate/recent` | GET | Danh sach bien so da doc gan day |
-| `/api/ir/status` | GET | Trang thai IR sensor (enabled, available, triggered_now) + stats handler |
-| `/api/ir/trigger` | POST | Manual trigger IR handler tu web (test luong khong can IR vat ly). Tra 429 neu cooldown |
-| `/video/gate` | GET | MJPEG stream camera cong |
-| `/video/gate/detect` | GET | MJPEG stream + khung nhan dien bien so |
-| `/video/overview` | GET | MJPEG stream camera toan canh |
-| `/plates/<filename>` | GET | Anh bien so da luu |
+| `/api/status` | GET | Tong hop: free/total, mode, gates dict, cameras, recognizer |
+| `/api/gates` | GET | List ca 2 gate + state |
+| `/api/gates/<name>/open\|close\|toggle` | POST | Dieu khien 1 gate cu the |
+| `/api/gates/<name>/status` | GET | State + IR + scanner |
+| `/api/plate/scan?gate=...&action=IN\|OUT&log=true` | POST | Scan tu cam tuong ung + log |
+| `/api/plate/scan/debug?gate=...` | POST | YOLO bbox + 4 OCR attempt trace |
+| `/api/ir/<name>/status` | GET | IR + handler stats |
+| `/api/ir/<name>/trigger` | POST | Manual fire (test khi ko co IR vat ly) |
+| `/video/gate_in`, `/video/gate_out` | GET | MJPEG raw |
+| `/video/gate_in/detect`, `/video/gate_out/detect` | GET | MJPEG + bbox |
+| `/video/overview` | GET | MJPEG cam toan canh |
 
-## Database (CSV files)
+### Chung
+| Route | Method | Chuc nang |
+|-------|--------|-----------|
+| `/api/spots`, `/api/log`, `/api/active` | GET | - |
+| `/api/vehicles`, `/api/vehicles/<plate>` | GET / POST / DELETE | Whitelist |
+| `/api/mode` | GET / PUT | Apply cho ca 2 ir_handlers |
+| `/api/plate/recent` | GET | Co them field `gate` per entry |
+| `/api/store/status\|clear` | GET / POST | Quan ly retention + clear |
+| `/api/store/retention/run` | POST | Force retention 1 lan |
+| `/plates/<filename>` | GET | Serve anh |
+| `/api/snapshot/<cam>` | GET | 1 JPEG frame (cho map editor canvas) |
+| `/api/parking-map` | GET / PUT | Spots polygon + threshold (live reload) |
+| `/api/parking-map/preview` | GET | Detect 1 lan, tra `edge_count` per spot |
+| `/api/detection/threshold` | GET / PUT | Threshold runtime + persist |
 
-KHONG dung SQLite. Tat ca du lieu luu bang CSV tren the nho SD.
+Back-compat alias: `/api/barrier/open|close`, `/api/ir/status`,
+`/api/ir/trigger`, `/video/gate`, `/video/gate/detect` -> tro ve gate_in.
 
-| File | Muc dich | Cot |
-|------|----------|-----|
-| `data/vehicles.csv` | Whitelist xe | `plate_number,owner_name,registered_at` |
-| `data/parking_log.csv` | Log vao/ra | `plate_number,action,image_path,timestamp` |
-| `data/parking_spots.csv` | Trang thai cho | `id,label,is_occupied,x1,y1,x2,y2,updated_at` |
+### Tab Map editor (cau hinh ROI + threshold qua web, khong restart)
 
-## GPIO Pin Assignment (Raspberry Pi 5)
+Tab thu 4 trong dashboard. **2 mode**:
 
-| Thiet bi | GPIO Pin | Ghi chu |
-|----------|----------|---------|
-| Servo PWM (barrier) | GPIO 18 | Hardware PWM0 |
-| 74HC595 DATA | GPIO 5 | Serial data vao chuoi daisy |
-| 74HC595 CLK | GPIO 6 | Shift clock (shared qua chuoi) |
-| 74HC595 LOAD | GPIO 13 | Storage clock / latch (shared) |
-| IR sensor FC-51 OUT | GPIO 17 | Cam bien tiem can (active LOW) |
+- **Edit** (default): click polygon de chon -> keo cham tron tai dinh (vertex
+  handles) de keo dinh; keo than polygon de di chuyen ca vung. Nut `x` xoa
+  spot. Phim Delete xoa spot dang chon.
+- **Ve vung moi (cham diem)**: bam tung diem tren snapshot -> Hoan tat
+  (Enter / double-click / nut). ESC de huy. Toi thieu 3 dinh.
 
-Chi 3 GPIO du dieu khien toan bo chuoi bao nhieu module cung duoc.
+Threshold tuner: slider 1-500 + nut **Preview live** -> chay detect 1 lan,
+hien `edge_count` thuc te per spot ngay trong bang -> biet threshold bao
+nhieu la dung. **Persist** checkbox: ghi `data/runtime_overrides.json`
+de giu sau restart (KHONG sua `config.yaml` -> giu nguyen comment).
 
-## So do dau noi 74HC595 daisy-chain (module UHMXE-595-2, common anode)
+## Database (CSV)
 
-Moi module connector 5 chan (VCC/GND/DATA/CLK/LOAD). Module 1 DATA noi Pi;
-module 2 DATA noi Q7' (serial out) cua module 1. CLK va LOAD shared.
+| File | Cot |
+|------|-----|
+| `data/vehicles.csv` | `plate_number,owner_name,registered_at` |
+| `data/parking_log.csv` | `plate_number,action,image_path,timestamp` |
+| `data/parking_spots.csv` | `id,label,is_occupied,x1,y1,x2,y2,updated_at` |
+
+## GPIO Pin Assignment (BCM kem BOARD pin)
+
+Doi tu `config/config.yaml`, khong sua code.
+
+| Cum / Thiet bi | BCM | BOARD | Ghi chu |
+|----------------|-----|-------|---------|
+| **gate_in** servo | 18 | pin 12 | Hardware PWM0 |
+| **gate_in** IR FC-51 OUT | 17 | pin 11 | active LOW |
+| **gate_in** LED do (closed) | 22 | pin 15 | |
+| **gate_in** LED xanh (open) | 23 | pin 16 | |
+| **gate_out** servo | 12 | pin 32 | PWM0 alt |
+| **gate_out** IR FC-51 OUT | 16 | pin 36 | |
+| **gate_out** LED do | 20 | pin 38 | |
+| **gate_out** LED xanh | 21 | pin 40 | |
+| 74HC595 DATA | 5 | pin 29 | shared chuoi daisy |
+| 74HC595 CLK | 6 | pin 31 | shared |
+| 74HC595 LOAD | 13 | pin 33 | shared |
+| LCD I2C SDA (optional) | 2 | pin 3 | I2C-1 SDA |
+| LCD I2C SCL (optional) | 3 | pin 5 | I2C-1 SCL |
+
+## So do dau noi 74HC595 daisy-chain
 
 ```
 Pi GPIO           Module 1 (gan Pi)         Module 2 (xa Pi)
@@ -218,114 +229,221 @@ GPIO 13 (LOAD) ─> LOAD     LOAD      ─────> LOAD
 GND            ─> GND                ─────> GND
 ```
 
-Driver bit-bang MSB first qua `gpiozero.DigitalOutputDevice`. **Static display** -
-moi `show_number` shift `num_digits` byte + pulse LOAD, KHONG multiplex.
+Bit-bang MSB qua `gpiozero.DigitalOutputDevice`. Static, KHONG multiplex.
 
-**Common anode**: module UHMXE-595-2 la CA. Config mac dinh `common_anode: true`.
-Neu mua phai module CC, set `false` trong config.
+## Config (`config/config.yaml`)
 
-**reverse_order**: set `true` neu thu tu trai-phai bi dao sau khi dau noi
-(do internal wiring cua module).
-
-### 74HC595 Pinout (DIP-16) - tham khao
-```
-        ┌──U──┐
-   Q1  1│     │16  VCC (5V)
-   Q2  2│     │15  Q0
-   Q3  3│     │14  DS   ← DATA (tu Pi / chip truoc)
-   Q4  4│ 74  │13  OE   ← GND (active LOW)
-   Q5  5│ HC  │12  STCP ← LOAD
-   Q6  6│ 595 │11  SHCP ← CLK
-   Q7  7│     │10  MR   ← VCC (active LOW, tie HIGH)
-  GND  8│     │ 9  Q7'  → DATA cua chip sau (daisy)
-        └─────┘
-```
-
-## Config (config/config.yaml)
-
-| Section | Cac key | Mo ta |
-|---------|---------|-------|
-| `cameras.gate` | enabled, device_id, resolution | Camera cong (bat/tat) |
-| `cameras.overview` | enabled, device_id, resolution | Camera toan canh (bat/tat) |
-| `servo` | enabled, pin, open_angle, close_angle, hold_time | Dieu khien barrier |
-| `led_7_segment` | enabled, data_pin, clock_pin, load_pin, num_digits, common_anode, reverse_order | LED 74HC595 daisy-chain |
-| `parking` | total_spots, mode | So cho + che do (all/whitelist) |
-| `detection` | motion_threshold, spot_occupied_threshold, check_interval | Nguong phat hien |
-| `recognition` | backend, detect_model, ocr_model, ocr_conf | OCR config (tesseract/onnx/yolov5 - default: yolov5) |
-| `storage` | plates_dir, log_file | Duong dan luu tru |
-| `web` | enabled, host, port | Web dashboard (bat/tat) |
-| `debug` | enabled, test_images, fps | Debug mode: anh test thay camera |
-| `direction` | line_a_y, line_b_y, min_contour_area | Virtual lines cho huong di |
-| `gate` | continuous_detection, default_action | Bat/tat GatePipeline cu (motion-based) |
-| `gate.ir_sensor` | enabled, pin, invert, bounce_time, cooldown | IR sensor FC-51 trigger flow |
-
-## Quy uoc code
-
-- Ngon ngu: Python 3.11+
-- Coding style: PEP 8
-- Tat ca module co the chay doc lap de test (`if __name__ == "__main__"`)
-- Thread-safe: dung `threading.Lock` khi doc/ghi CSV tu nhieu thread
-- Logging: dung module `logging` cua Python, ghi vao `logs/app.log`
-- Config: doc tu `config/config.yaml` bang PyYAML
-- Khong dung SQLite, chi dung CSV voi module `csv` cua Python
-- GPIO: dung `gpiozero` lam chinh, fallback stub khi khong co hardware
-- Camera: dung `cv2.VideoCapture` trong thread rieng, auto-reconnect khi mat ket noi
-- OCR: 3 backend - Yolov5Recognizer (default, PyTorch), TesseractRecognizer, ONNXRecognizer. Tat ca ho tro bien 1+2 dong
-- Setup YOLOv5 backend tren Pi 5: `bash tools/setup_yolov5_pi5.sh` (cai torch CPU + yolov5 package)
-- AI inference: ONNX Runtime cho YOLOv8n model (optional)
-- Cai dat: `pip install --break-system-packages` tren Pi 5 (Bookworm)
-
-## Quy uoc dat ten
-
-- File: snake_case (vd: `camera_manager.py`)
-- Class: PascalCase (vd: `CameraStream`, `DatabaseManager`)
-- Function/method: snake_case (vd: `read_frame()`, `open_barrier()`)
-- Hang so: UPPER_SNAKE_CASE (vd: `MOTION_THRESHOLD`)
-- CSV columns: snake_case
-
-## Tech Stack (toi uu cho Pi 5)
-
-| Tang | Cong nghe | Cai dat |
-|------|-----------|---------|
-| Image Processing | OpenCV 4.10 | apt (python3-opencv) |
-| OCR Engine | Tesseract 5.5 + vie lang pack | apt |
-| OCR Python | pytesseract | pip |
-| AI Inference (ONNX) | ONNX Runtime (optional, cho ONNXRecognizer) | pip |
-| AI Inference (PyTorch) | torch CPU + yolov5 (default Yolov5Recognizer) | pip via tools/setup_yolov5_pi5.sh |
-| GPIO | gpiozero (co san tren Pi OS) | apt |
-| LED Display | 74HC595 + gpiozero | GPIO truc tiep, khong can driver |
-| Web Dashboard | Flask | pip |
-| Config | PyYAML | apt + pip |
-| Data | CSV (built-in) | - |
-| Camera | OpenCV VideoCapture | - |
-
-## Luu y quan trong
-
-- Moi thao tac doc/ghi CSV phai co lock (threading.Lock) vi nhieu thread cung truy cap
-- Camera co auto-reconnect: 30 fail lien tiep -> thu reconnect 3 lan. KHONG raise khi init thieu device, thread thu open lai moi 5s (graceful, cho cam vao se tu nhan)
-- Servo phai dong barrier ve vi tri close khi ket thuc
-- Log tat ca hanh dong quan trong (xe vao, xe ra, loi, ...)
-- Anh bien so luu voi ten: `{timestamp}_{plate_number}.jpg`
-- Web dashboard polling: status/spots moi 2s, ir/status moi 1.5s, log moi 5s
-- Tat ca component co the bat/tat doc lap trong config.yaml (enabled: true/false)
-- Debug mode: doi `debug.enabled: true` de dung anh test thay camera
-- **PHAI dung `venv/bin/python main.py`** chu khong phai system python - yolov5/torch chi cai trong venv. Dashboard hien banner do canh bao neu recognizer khong load duoc.
+| Section | Mo ta |
+|---------|-------|
+| `cameras.gate_in/gate_out/overview` | enabled, device_id (int OR `/dev/cam_<role>` symlink), resolution per cam |
+| `gates.gate_in/gate_out` | enabled, servo_pin, ir_pin, red_led_pin, green_led_pin, open_angle, close_angle, hold_time, ir_invert, ir_bounce_time, safety_hold_on_obstacle, cooldown |
+| `led_7_segment` | enabled, data_pin, clock_pin, load_pin, num_digits, common_anode, reverse_order |
+| `parking` | total_spots, mode (all\|whitelist) |
+| `detection` | spot_occupied_threshold, check_interval |
+| `recognition` | backend (yolov5\|onnx\|tesseract), detect_model, ocr_model, ocr_conf |
+| `storage` | plates_dir, log_file |
+| `retention` | enabled, keep_days, interval_hours |
+| `web` | enabled, host, port |
+| `debug` | enabled, test_images, fps |
 
 ## Cai dat & Chay
 
+### One-shot setup (Pi 5 Bookworm, system Python)
+
 ```bash
-# 1. Setup co ban (system pkg + tesseract)
+# Cai TAT CA: apt deps + tesseract + pip requirements + YOLOv5 + verify.
+# Idempotent (chay lai an toan).
 bash setup.sh
 
-# 2. Cai YOLOv5 backend (DEFAULT) - bat buoc cho default config
-bash tools/setup_yolov5_pi5.sh   # cai torch CPU + yolov5 + verify
-
-# 3. Chay (LUON dung venv python)
-./venv/bin/python main.py
-# hoac
-source venv/bin/activate && python main.py
-
-# 4. Web dashboard
-http://localhost:5000           # local
-http://192.168.1.26:5000        # tu LAN khac
+# Tuy chon:
+#   bash setup.sh --skip-yolo   # bo qua YOLOv5 (dung tesseract/onnx backend)
+#   bash setup.sh --skip-apt    # nhanh hon khi tai-cai (giu apt cu)
 ```
+
+### Chay manual (test truoc khi cai systemd)
+
+```bash
+python3 main.py
+# Web: http://192.168.1.26:5000  (hoac http://localhost:5000)
+# Ctrl+C de stop
+```
+
+### Fix cong USB vat ly cho moi camera (KHUYEN NGHI cho production)
+
+`/dev/video0/2/4` shuffle khi reboot/hotplug -> dan toi camera "lan role".
+Pi 5 co 4 cong USB vat ly (2x USB 3.0 + 2x USB 2.0), moi cong co duong
+kernel path **on dinh**. Dung udev rule fix cong USB -> symlink role:
+
+```bash
+sudo bash tools/setup_camera_udev.sh
+# Quy trinh interactive:
+# - Rut tat ca camera ra
+# - Cam tung camera vao cong ban muon dung lam gate_in / gate_out / overview
+# - Script doc KERNELS path cua moi cong, sinh /etc/udev/rules.d/99-parking-cameras.rules
+# - Symlink xuat hien: /dev/cam_gate_in / cam_gate_out / cam_overview
+
+sudo bash tools/setup_camera_udev.sh --show       # xem mapping hien tai
+sudo bash tools/setup_camera_udev.sh --uninstall  # go bo rule
+```
+
+Sau khi setup, `config/config.yaml` da default tro toi symlink:
+```yaml
+cameras:
+  gate_in.device_id:  /dev/cam_gate_in
+  gate_out.device_id: /dev/cam_gate_out
+  overview.device_id: /dev/cam_overview
+```
+
+Reboot, hotplug, doi thu tu cam -> mapping van dung. Cam camera vao cong khac
+=> symlink khong xuat hien => app log warning + camera o pending mode (de
+phat hien sai cong vat ly som).
+
+> **Tip**: dat label vat ly tren cong USB cua Pi (`IN`, `OUT`, `OVR`) ngay sau
+> khi setup, de sau nay biet cong nao gan voi role nao.
+
+### CNN parking detector (backend `cnn` - khuyen nghi cho production)
+
+Phat hien o do qua MobileNetV3-Small binary classifier per polygon ROI.
+**Robust voi anh sang/bong/uot** (vs Canny edge dependency manh vao lighting).
+Pi5 CPU: ~30-50ms / 10 spots, RAM ~30MB.
+
+#### Tao starter model
+
+```bash
+# 1. Sinh data tong hop (~8MB, 2000 anh 64x64)
+python3 tools/generate_synthetic_parking_data.py
+
+# 2. Train MobileNetV3-Small (~20s laptop CPU, val acc ~98%)
+python3 tools/train_parking_classifier.py
+# -> data/models/parking_classifier.pt          (TorchScript ~4.5MB)
+# -> data/models/parking_classifier_meta.json   (norm + val_acc + confusion)
+
+# 3. Bat backend cnn trong config
+# config/config.yaml:
+#   detection:
+#     backend: cnn   <-- doi tu "edge"
+```
+
+#### Site-specific tuning (improve accuracy ngay tren site)
+
+Synthetic data train tot ~98% val acc nhung **chua thay du anh thuc tu site**.
+Cach lay site-specific data:
+
+1. Mo dashboard tab **Map editor** -> ve polygon cho 10 cho do
+2. Chup snapshot luc bai trong tat ca -> save bang URL `/api/snapshot/overview`
+3. Crop polygon ROIs tu snapshot (1 anh/o) -> luu vao `data/training/empty/site_*.jpg`
+4. Lap lai luc bai day -> luu vao `data/training/occupied/`
+5. Train lai: `python3 tools/train_parking_classifier.py`
+6. Restart app -> `data/models/parking_classifier.pt` reload
+
+Kha khoang 100-300 anh/class la du de model adapt voi camera goc + lighting cu the.
+
+#### Deploy len Pi5
+
+```bash
+# Tu laptop, copy starter model + meta sang Pi5
+scp data/models/parking_classifier.* pi5@raspberrypi.local:~/parking_lot_smart_pi5/data/models/
+
+# Tren Pi5
+ssh pi5@raspberrypi.local
+cd ~/parking_lot_smart_pi5
+sudo systemctl restart parking_lot
+sudo journalctl -u parking_lot -f | grep -i "cnn\|parking_detector"
+# Expect: "CNNParkingDetector: model loaded ... val_acc=0.9867"
+```
+
+### Cai systemd auto-start (KHUYEN NGHI cho production)
+
+```bash
+sudo bash tools/install_systemd.sh
+# Hoac chi dinh user: sudo bash tools/install_systemd.sh --user pi5
+
+# Quan ly:
+sudo systemctl status parking_lot         # trang thai
+sudo systemctl restart parking_lot        # restart
+sudo systemctl stop parking_lot           # stop
+sudo journalctl -u parking_lot -f         # live log (Ctrl+C de thoat)
+tail -f logs/app.log                      # app log
+
+# Go bo:
+sudo bash tools/install_systemd.sh --uninstall
+```
+
+Service co `Restart=always` + `RestartSec=5` -> tu khoi dong khi crash hoac
+mat dien reboot. Stop dung `SIGTERM` voi `TimeoutStopSec=30s` du cho
+`ParkTerm._cleanup()` dong barrier + tat LED + release camera.
+
+## Test
+
+```bash
+bash run_tests.sh   # 15 file, ~188 tests, tat ca PASS tren may dev (stub)
+```
+
+## Tech Stack
+
+| Tang | Cong nghe | Cai dat |
+|------|-----------|---------|
+| Image Processing | OpenCV 4.10 (headless) | apt python3-opencv |
+| OCR Engine fallback | Tesseract 5.5 + vie lang pack | apt |
+| OCR Python fallback | pytesseract | pip |
+| AI Inference (default) | torch CPU + yolov5 | `tools/setup_yolov5_pi5.sh` |
+| AI Inference (alt) | ONNX Runtime | pip |
+| GPIO | gpiozero | apt |
+| LED | 74HC595 daisy-chain (bit-bang MSB, static) | GPIO truc tiep |
+| LCD (optional) | HD44780 + PCF8574 I2C | apt python3-smbus / pip smbus2 |
+| Web | Flask | pip |
+| Config | PyYAML | apt + pip |
+| Data | CSV (built-in) | - |
+| Camera | OpenCV VideoCapture USB | - |
+
+## Quy uoc code
+
+- Python 3.11+, PEP 8
+- Module chay doc lap (`if __name__ == "__main__"`)
+- `threading.Lock` / `RLock` cho shared state
+- `logging` chuan, KHONG `print()`
+- KHONG SQLite - CSV
+- `gpiozero`, fallback stub khi thieu hardware
+- Public hardware method KHONG raise - tra False/None va log
+- Pi 5 Bookworm: `pip install --break-system-packages`
+
+## Quy uoc dat ten
+
+- File: snake_case
+- Class: PascalCase (`USBCamera`, `GateCluster`, `IRTriggerHandler`)
+- Function: snake_case
+- Hang so: UPPER_SNAKE_CASE
+- ABC: prefix `Base` (`BaseCamera`, `BaseGateCluster`)
+
+## Luu y quan trong
+
+- Op CSV PHAI co lock (threading.Lock)
+- Camera auto-reconnect: 30 fail -> retry 3, KHONG raise khi init thieu device
+- GateCluster cleanup: cancel auto-close timer + servo close + LED off
+- Anh: `{timestamp}_{plate_number}.jpg`
+- Polling dashboard: status/spots 2s, ir/status 1.5s, log 5s
+- Tat ca component bat/tat doc lap qua `enabled: true/false`
+- Debug mode: 2 cam thay bang test image cycler
+- Mo rong: tao file moi ke thua `base.py`, KHONG sua impl cu
+- Recognizer load fail -> log error + banner do tren web
+
+## Bao mat khi deploy
+
+**CHI deploy trong LAN tin cay.** Web Flask KHONG co authentication tren cac
+endpoint thay doi state:
+- `/api/gates/<name>/open|close|toggle` (mo barrier)
+- `/api/barrier/open|close` (legacy alias, mo gate_in)
+- `/api/mode` PUT (doi mode all/whitelist)
+- `/api/vehicles` POST + `/api/vehicles/<plate>` DELETE (sua whitelist)
+- `/api/store/clear` POST (xoa log, anh, spots, vehicles)
+- `/api/ir/<name>/trigger` (force trigger handler)
+
+Bat ky ai vao 192.168.1.26:5000 deu mo duoc barrier. Khi can expose ra ngoai:
+- Dung reverse proxy (nginx/Caddy) co basic auth + HTTPS, hoac
+- Bo Flask sau VPN (WireGuard/Tailscale), hoac
+- Implement Flask-Login + CSRF token (chua co - ngoai scope)
+
+## Notes
+
+- `direction_detector` (MOG2) module van con nhung KHONG dung trong default
+  2-gate config; co the giu lam alternative cho he 1-gate kieu cu

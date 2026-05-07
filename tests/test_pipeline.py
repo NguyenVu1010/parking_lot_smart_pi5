@@ -1,8 +1,11 @@
-"""Test toan bo pipeline: gate_thread + parking_thread.
+"""Test luong du lieu end-to-end (mode logic, parking pipeline, concurrent).
 
-Gia lap camera, GPIO, LED bang mock objects.
-Test luong du lieu end-to-end:
-  Camera frame -> Detection -> DB -> Servo/LED
+Sau refactor 2-gate: GatePipeline + MOG2DirectionDetector da bo.
+Cong vat ly chay event-driven qua IR -> IRTriggerHandler (test rieng o
+test_ir_trigger.py). File nay test:
+  - Logic mode all/whitelist + bai day
+  - ParkingPipeline (overview cam) -> spots -> LED
+  - Concurrent DB writes tu 2 thread
 """
 
 import os
@@ -12,14 +15,12 @@ import tempfile
 import threading
 import time
 
-import cv2
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import database.db_manager as db_module
 from database.db_manager import DatabaseManager
-from modules.direction_detector import MOG2DirectionDetector as DirectionDetector
 from modules.parking_detector import EdgeParkingDetector as ParkingDetector
 
 
@@ -99,12 +100,6 @@ class MockRecognizer:
 
 def make_blank(width=640, height=480):
     return np.ones((height, width, 3), dtype=np.uint8) * 200
-
-
-def draw_vehicle(frame, cx, cy, size=60):
-    out = frame.copy()
-    cv2.rectangle(out, (cx - size, cy - size), (cx + size, cy + size), (0, 0, 0), -1)
-    return out
 
 
 def setup_temp_db():
@@ -301,50 +296,6 @@ def test_parking_pipeline():
         shutil.rmtree(tmpdir)
 
 
-def test_direction_to_gate_flow():
-    """Test direction detection -> gate logic end-to-end."""
-    db, tmpdir = setup_temp_db()
-
-    try:
-        spots = [{"id": i, "label": f"S{i}", "x1": 0, "y1": 0, "x2": 100, "y2": 100}
-                 for i in range(1, 4)]
-        db.init_spots(spots)
-
-        detector = DirectionDetector(line_a_y=150, line_b_y=350, min_contour_area=500)
-        servo = MockServo()
-        recognizer = MockRecognizer({"plate_number": "51G-99999", "confidence": 0.9, "image_path": "/tmp/t.jpg"})
-
-        blank = make_blank()
-
-        # Warm up bg subtractor
-        for _ in range(30):
-            detector.detect(blank)
-
-        # Xe di vao (tren xuong)
-        direction = None
-        for y in range(100, 420, 10):
-            frame = draw_vehicle(blank, 320, y, size=40)
-            r = detector.detect(frame)
-            if r is not None:
-                direction = r
-
-        if direction == "IN":
-            result = recognizer.recognize(blank)
-            if result:
-                free = db.get_free_spots_count()
-                if free > 0:
-                    servo.open_barrier()
-                    db.log_entry(result["plate_number"], "IN", result["image_path"])
-
-        assert direction == "IN", f"Expected IN, got {direction}"
-        assert "OPEN" in servo.actions
-        assert db.is_vehicle_inside("51G-99999")
-        print("[PASS] test_direction_to_gate_flow")
-
-    finally:
-        shutil.rmtree(tmpdir)
-
-
 def test_full_in_out_cycle():
     """Test chu trinh day du: xe VAO -> parking update -> xe RA."""
     db, tmpdir = setup_temp_db()
@@ -468,7 +419,6 @@ if __name__ == "__main__":
     test_parking_pipeline()
 
     print("\n--- Integration ---")
-    test_direction_to_gate_flow()
     test_full_in_out_cycle()
     test_concurrent_pipelines()
 

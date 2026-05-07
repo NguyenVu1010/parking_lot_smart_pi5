@@ -30,8 +30,10 @@ class USBCamera(BaseCamera):
 
     Parameters
     ----------
-    device_id : int
-        V4L2 device index (vd 0 cho /dev/video0).
+    device_id : int | str
+        V4L2 device index (vd 0 cho /dev/video0) hoac path tuyet doi
+        (vd "/dev/video0" hoac "/dev/cam_gate_in" - symlink tu udev rule
+        de fix cong USB vat ly tuong ung role camera).
     resolution : tuple[int, int]
         Do phan giai mong muon (width, height).
     """
@@ -40,8 +42,11 @@ class USBCamera(BaseCamera):
     RECONNECT_ATTEMPTS = 3
     PENDING_RETRY_INTERVAL = 5.0   # giay giua cac lan thu open khi chua co cam
 
-    def __init__(self, device_id: int, resolution: tuple[int, int]) -> None:
+    def __init__(self, device_id, resolution: tuple[int, int]) -> None:
         super().__init__(resolution)
+        # cv2.VideoCapture chap nhan int hoac str path. Gom rieng de log dep.
+        if isinstance(device_id, str) and device_id.isdigit():
+            device_id = int(device_id)
         self._device_id = device_id
 
         self._cap = None
@@ -68,7 +73,7 @@ class USBCamera(BaseCamera):
                 cap.release()
                 logger.log(
                     log_level,
-                    "Camera %d: chua mo duoc (device chua cam?)",
+                    "Camera %s: chua mo duoc (device chua cam?)",
                     self._device_id,
                 )
                 return False
@@ -84,12 +89,12 @@ class USBCamera(BaseCamera):
                 self._cap = cap
                 self._available = True
             logger.info(
-                "Camera %d opened at %dx%d",
+                "Camera %s opened at %dx%d",
                 self._device_id, self.resolution[0], self.resolution[1],
             )
             return True
         except Exception as e:
-            logger.warning("Camera %d open exception: %s", self._device_id, e)
+            logger.warning("Camera %s open exception: %s", self._device_id, e)
             return False
 
     def is_available(self) -> bool:
@@ -97,7 +102,7 @@ class USBCamera(BaseCamera):
 
     def _reconnect(self) -> bool:
         """Reconnect logic dung khi cap mo san nhung read fail lien tuc."""
-        logger.info("Camera %d: attempting reconnect...", self._device_id)
+        logger.info("Camera %s: attempting reconnect...", self._device_id)
         try:
             with self._lock:
                 if self._cap is not None:
@@ -112,14 +117,14 @@ class USBCamera(BaseCamera):
                 return False
             if self._try_open_capture(log_level=logging.INFO):
                 logger.info(
-                    "Camera %d: reconnected (attempt %d)",
+                    "Camera %s: reconnected (attempt %d)",
                     self._device_id, attempt,
                 )
                 return True
             time.sleep(2 * attempt)
 
         logger.error(
-            "Camera %d: reconnect failed after %d attempts, fall back to pending mode",
+            "Camera %s: reconnect failed after %d attempts, fall back to pending mode",
             self._device_id, self.RECONNECT_ATTEMPTS,
         )
         return False
@@ -142,14 +147,14 @@ class USBCamera(BaseCamera):
             try:
                 ret, frame = self._cap.read()
             except Exception as e:
-                logger.debug("Camera %d read exception: %s", self._device_id, e)
+                logger.debug("Camera %s read exception: %s", self._device_id, e)
                 ret, frame = False, None
 
             if not ret:
                 fail_count += 1
                 if fail_count >= self.MAX_CONSECUTIVE_FAILS:
                     logger.warning(
-                        "Camera %d: %d consecutive failures, reconnecting...",
+                        "Camera %s: %d consecutive failures, reconnecting...",
                         self._device_id, fail_count,
                     )
                     if self._reconnect():
@@ -180,7 +185,7 @@ class USBCamera(BaseCamera):
                     pass
                 self._cap = None
             self._available = False
-        logger.info("Camera %d released", self._device_id)
+        logger.info("Camera %s released", self._device_id)
 
 
 if __name__ == "__main__":

@@ -1,12 +1,23 @@
-"""Flask web server for PLsm parking dashboard.
+"""Flask web server for PLsm parking dashboard - 2-gate architecture.
 
-Provides REST API, MJPEG camera streams, plate scanning, and a dashboard.
+Provides REST API, MJPEG camera streams (per gate), plate scanning, and dashboard.
 Designed to run as a daemon thread inside ParkTerm orchestrator.
+
+Component refs (passed via create_web_app kwargs):
+    - cameras    : dict {"gate_in", "gate_out", "overview"} -> BaseCamera
+    - gates      : MultiGateController (2 cum: gate_in + gate_out)
+    - scanners   : dict {"gate_in", "gate_out"} -> OnDemandPlateScanner
+    - ir_handlers: dict {"gate_in", "gate_out"} -> IRTriggerHandler
+
+Back-compat: cac route cu (`/api/barrier/*`, `/video/gate`, `/api/ir/*`,
+`/api/plate/scan` khong query) van work, default tro ve gate_in.
 """
 
 import base64
+import json
 import logging
 import os
+import tempfile
 import threading
 import time
 
@@ -26,12 +37,13 @@ _recent_lock = threading.Lock()
 MAX_RECENT = 50
 
 
-def add_recent_plate(plate_number, confidence, image_path=""):
+def add_recent_plate(plate_number, confidence, image_path="", gate=None):
     """Them 1 bien so vao danh sach recent (goi tu bat ky thread nao)."""
     entry = {
         "plate_number": plate_number,
         "confidence": round(confidence, 2),
         "image_path": os.path.basename(image_path) if image_path else "",
+        "gate": gate,
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
     with _recent_lock:
@@ -46,25 +58,74 @@ def get_recent_plates(limit=20):
         return list(_recent_plates[:limit])
 
 
-def create_web_app(db, cam_gate=None, cam_overview=None,
-                   servo=None, config=None, gate_pipeline=None,
-                   recognizer=None, scanner=None,
-                   ir_sensor=None, ir_handler=None,
-                   retention=None, plates_dir=None):
+_overrides_lock = threading.Lock()
+
+
+def _write_overrides(path, section, vals):
+    """Atomic merge `vals` into `section` of overrides JSON file.
+
+    Format: {"detection": {"spot_occupied_threshold": 65}, ...}
+    Atomic: write to tmp + rename. Khong duoc partial-write neu crash.
+    """
+    with _overrides_lock:
+        data = {}
+        if os.path.exists(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            except Exception:
+                data = {}
+        if not isinstance(data, dict):
+            data = {}
+        section_data = data.setdefault(section, {})
+        if not isinstance(section_data, dict):
+            section_data = data[section] = {}
+        section_data.update(vals)
+
+        dir_ = os.path.dirname(path) or "."
+        os.makedirs(dir_, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(dir=dir_, prefix=".overrides.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
+            os.replace(tmp_path, path)
+        except Exception:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+            raise
+
+
+def create_web_app(db, cameras=None, gates=None, config=None,
+                   recognizer=None, scanners=None, ir_handlers=None,
+                   retention=None, plates_dir=None,
+                   parking_detector=None, parking_map_path=None,
+                   overrides_path=None):
     """Factory tao Flask app voi references den shared components.
 
     Args:
         db: DatabaseManager instance.
-        cam_gate: BaseCamera for gate camera (or None).
-        cam_overview: BaseCamera for overview camera (or None).
-        servo: BarrierServo instance (or None).
+        cameras: dict {"gate_in", "gate_out", "overview"} -> BaseCamera.
+        gates: MultiGateController quan ly 2 cum cong (gate_in + gate_out).
         config: Full config dict from config.yaml.
-        gate_pipeline: GatePipeline instance for runtime mode switching.
         recognizer: BasePlateRecognizer instance for plate scanning.
+        scanners: dict {"gate_in", "gate_out"} -> OnDemandPlateScanner.
+        ir_handlers: dict {"gate_in", "gate_out"} -> IRTriggerHandler.
+        retention: RetentionScheduler instance (or None).
+        plates_dir: absolute path to plate images dir.
+        parking_detector: EdgeParkingDetector instance - cho phep update spots
+            + threshold qua web (live reload, khong restart).
+        parking_map_path: absolute path config/parking_map.json - de persist
+            khi user save spots tu web editor.
+        overrides_path: absolute path data/runtime_overrides.json - de persist
+            cac thay doi config tu web (vd threshold) ma khong dung config.yaml.
 
     Returns:
         Flask app instance.
     """
+    cameras = cameras or {}
+    scanners = scanners or {}
+    ir_handlers = ir_handlers or {}
+
     app = Flask(
         __name__,
         template_folder=os.path.join(os.path.dirname(__file__), "templates"),
@@ -72,7 +133,29 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
     )
     app.config["JSON_AS_ASCII"] = False
 
-    _detect_cache = {"bbox": None, "last_scan": 0}
+    # ----- Helpers -----
+
+    def _resolve_gate_name(default="gate_in"):
+        """Lay gate name tu ?gate= query, default gate_in."""
+        name = (request.args.get("gate") or default).strip()
+        return name
+
+    def _gate_status(name):
+        """Tra dict trang thai 1 cum cong."""
+        if gates is None or name not in gates:
+            return None
+        cluster = gates.get(name)
+        ir_handler = ir_handlers.get(name)
+        return {
+            "name": name,
+            "state": cluster.state,
+            "available": cluster.is_available(),
+            "is_obstacle": cluster.is_obstacle(),
+            "camera_ready": cameras.get(name) is not None,
+            "scanner_ready": scanners.get(name) is not None
+                             and scanners[name].is_available(),
+            "ir_handler_stats": ir_handler.stats if ir_handler else None,
+        }
 
     # ----- Dashboard -----
 
@@ -89,16 +172,18 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
         free = sum(1 for s in spots if s.get("is_occupied", "0") == "0")
         active = db.get_active_vehicles()
         mode = config.get("parking", {}).get("mode", "all") if config else "all"
+        gate_names = gates.names() if gates else []
         return jsonify({
             "free_spots": free,
             "total_spots": total,
             "active_vehicles": len(active),
             "mode": mode,
-            "gate_camera": cam_gate is not None,
-            "overview_camera": cam_overview is not None,
-            "scanner_ready": scanner is not None and scanner.is_available(),
-            "ir_sensor_enabled": ir_sensor is not None,
-            "ir_sensor_available": ir_sensor is not None and ir_sensor.is_available(),
+            "cameras": {n: (cameras.get(n) is not None)
+                        for n in ("gate_in", "gate_out", "overview")},
+            "gates": {n: _gate_status(n) for n in gate_names},
+            "recognizer_available":
+                recognizer is not None
+                and getattr(recognizer, "is_available", lambda: True)(),
         })
 
     # ----- API: Parking Spots -----
@@ -147,22 +232,60 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
             return jsonify({"success": False, "error": "Khong tim thay"}), 404
         return jsonify({"success": True})
 
-    # ----- API: Barrier Control -----
+    # ----- API: Gates control (2-gate) -----
+
+    @app.route("/api/gates")
+    def api_gates_list():
+        """Liet ke tat ca cum cong + state."""
+        names = gates.names() if gates else []
+        return jsonify({n: _gate_status(n) for n in names})
+
+    @app.route("/api/gates/<name>/open", methods=["POST"])
+    def api_gate_open(name):
+        if gates is None or name not in gates:
+            return jsonify({"success": False, "error": f"Gate '{name}' not found"}), 404
+        ok = gates.open(name)
+        logger.info("Gate %s opened via web (ok=%s)", name, ok)
+        return jsonify({"success": bool(ok), "gate": name, "state": gates.states().get(name)})
+
+    @app.route("/api/gates/<name>/close", methods=["POST"])
+    def api_gate_close(name):
+        if gates is None or name not in gates:
+            return jsonify({"success": False, "error": f"Gate '{name}' not found"}), 404
+        ok = gates.close(name)
+        logger.info("Gate %s closed via web (ok=%s)", name, ok)
+        return jsonify({"success": bool(ok), "gate": name, "state": gates.states().get(name)})
+
+    @app.route("/api/gates/<name>/toggle", methods=["POST"])
+    def api_gate_toggle(name):
+        if gates is None or name not in gates:
+            return jsonify({"success": False, "error": f"Gate '{name}' not found"}), 404
+        ok = gates.toggle(name)
+        return jsonify({"success": bool(ok), "gate": name, "state": gates.states().get(name)})
+
+    @app.route("/api/gates/<name>/status")
+    def api_gate_status(name):
+        st = _gate_status(name)
+        if st is None:
+            return jsonify({"success": False, "error": f"Gate '{name}' not found"}), 404
+        return jsonify(st)
+
+    # ----- Back-compat: barrier endpoints (route to gate_in) -----
 
     @app.route("/api/barrier/open", methods=["POST"])
     def api_barrier_open():
-        if servo is None:
-            return jsonify({"success": False, "error": "Servo disabled"}), 503
-        servo.open_barrier()
-        logger.info("Barrier opened via web")
+        if gates is None or "gate_in" not in gates:
+            return jsonify({"success": False, "error": "gate_in disabled"}), 503
+        gates.open("gate_in")
+        logger.info("Barrier (gate_in) opened via legacy /api/barrier/open")
         return jsonify({"success": True})
 
     @app.route("/api/barrier/close", methods=["POST"])
     def api_barrier_close():
-        if servo is None:
-            return jsonify({"success": False, "error": "Servo disabled"}), 503
-        servo.close_barrier()
-        logger.info("Barrier closed via web")
+        if gates is None or "gate_in" not in gates:
+            return jsonify({"success": False, "error": "gate_in disabled"}), 503
+        gates.close("gate_in")
+        logger.info("Barrier (gate_in) closed via legacy /api/barrier/close")
         return jsonify({"success": True})
 
     # ----- API: Mode Switch -----
@@ -180,39 +303,53 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
             return jsonify({"success": False, "error": "Mode: all hoac whitelist"}), 400
         if config:
             config["parking"]["mode"] = new_mode
-        if gate_pipeline:
-            gate_pipeline._mode = new_mode
-        logger.info("Mode changed to '%s' via web", new_mode)
+        # Update mode tren tat ca IR handler (thay cho gate_pipeline cu)
+        for h in ir_handlers.values():
+            try:
+                h._mode = new_mode
+            except Exception:
+                pass
+        logger.info("Mode changed to '%s' via web (applied to %d handlers)",
+                    new_mode, len(ir_handlers))
         return jsonify({"success": True, "mode": new_mode})
 
     # ----- API: Plate Scan -----
 
     @app.route("/api/plate/scan", methods=["POST"])
     def api_plate_scan():
-        # Uu tien scanner moi (gop camera + recognizer + DB log).
-        # Fallback contour+recognizer cho backward-compat neu scanner=None.
+        """Scan tu mot cong cu the (?gate=gate_in|gate_out, default gate_in).
+
+        Optional: ?action=IN|OUT (default theo gate), ?log=true|false.
+        """
+        gate_name = _resolve_gate_name()
+        scanner = scanners.get(gate_name)
+        cam = cameras.get(gate_name)
+
         if scanner is not None:
-            # Optional query params: ?action=IN|OUT&log=true|false
-            action = request.args.get("action", "IN").upper()
+            default_action = "OUT" if gate_name == "gate_out" else "IN"
+            action = request.args.get("action", default_action).upper()
             if action not in ("IN", "OUT"):
-                action = "IN"
+                action = default_action
             log_to_db = request.args.get("log", "true").lower() != "false"
             result = scanner.scan_now(action=action, log_to_db=log_to_db)
             if result.plate_number:
-                add_recent_plate(result.plate_number, result.confidence)
-                logger.info("Web scan: %s (%.2f) action=%s logged=%s",
-                            result.plate_number, result.confidence,
+                add_recent_plate(result.plate_number, result.confidence,
+                                 gate=gate_name)
+                logger.info("Web scan [%s]: %s (%.2f) action=%s logged=%s",
+                            gate_name, result.plate_number, result.confidence,
                             action, result.extra.get("logged"))
+            payload = result.to_dict()
+            payload["gate"] = gate_name
             status = 200 if result.success else 503
-            return jsonify(result.to_dict()), status
+            return jsonify(payload), status
 
-        # ---- Fallback path (scanner chua wire) ----
-        if cam_gate is None:
-            return jsonify({"success": False, "error": "Camera gate disabled"}), 503
+        # ---- Fallback: contour + recognizer (no scanner wired) ----
+        if cam is None:
+            return jsonify({"success": False, "error": f"Camera {gate_name} disabled"}), 503
         if recognizer is None:
             return jsonify({"success": False, "error": "Recognizer not available"}), 503
 
-        frame = cam_gate.read()
+        frame = cam.read()
         if frame is None:
             return jsonify({"success": False, "error": "Khong co frame"}), 503
 
@@ -228,28 +365,22 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
         if detect_result:
             plate_img, (x, y, w, h) = detect_result
             cv2.rectangle(annotated, (x, y), (x + w, y + h), (0, 255, 0), 3)
-
             ocr_result = recognizer.read_plate(plate_img)
             if ocr_result:
                 plate_number, confidence = ocr_result
                 cv2.putText(annotated, f"{plate_number} ({confidence:.0%})",
                             (x, y - 10), cv2.FONT_HERSHEY_SIMPLEX,
                             0.9, (0, 255, 0), 2)
-                add_recent_plate(plate_number, confidence)
-                logger.info("Web scan: %s (%.2f)", plate_number, confidence)
-
+                add_recent_plate(plate_number, confidence, gate=gate_name)
             _, buf = cv2.imencode(".jpg", plate_img)
             plate_b64 = base64.b64encode(buf).decode("ascii")
-
-            _detect_cache["bbox"] = (x, y, w, h)
-        else:
-            _detect_cache["bbox"] = None
 
         _, buf = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, 80])
         frame_b64 = base64.b64encode(buf).decode("ascii")
 
         return jsonify({
             "success": True,
+            "gate": gate_name,
             "detected": detect_result is not None,
             "plate_number": plate_number,
             "confidence": round(confidence, 2) if confidence else 0,
@@ -259,27 +390,21 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
 
     @app.route("/api/plate/scan/debug", methods=["POST"])
     def api_plate_scan_debug():
-        """Detailed scan: tra ve raw frame + tat ca YOLO detect + OCR attempts.
-
-        Dung khi recognize() fail va can biet recognizer "thay" gi:
-        - Detect bbox count (ke ca conf thap 0.1)
-        - OCR attempt cho 4 variant deskew + char count + avg conf
-        - Raw + annotated frame b64 cho UI
-        """
-        if cam_gate is None:
-            return jsonify({"success": False, "error": "Camera gate disabled"}), 503
+        """Detailed scan tu ?gate=... (default gate_in)."""
+        gate_name = _resolve_gate_name()
+        cam = cameras.get(gate_name)
+        if cam is None:
+            return jsonify({"success": False, "error": f"Camera {gate_name} disabled"}), 503
         if recognizer is None:
             return jsonify({"success": False, "error": "Recognizer not available"}), 503
 
-        frame = cam_gate.read()
+        frame = cam.read()
         if frame is None:
             return jsonify({"success": False, "error": "Khong co frame"}), 503
 
-        # Encode raw frame
         ok, raw_buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
         raw_b64 = base64.b64encode(raw_buf).decode("ascii") if ok else None
 
-        # Goi debug_scan neu recognizer ho tro, fallback sang recognize
         if hasattr(recognizer, "debug_scan"):
             debug = recognizer.debug_scan(frame)
         else:
@@ -290,10 +415,9 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
                 "detect_count": 1 if res else 0,
                 "final_plate": res.get("plate_number") if res else None,
                 "final_confidence": res.get("confidence", 0) if res else 0,
-                "note": "recognizer khong support debug_scan, hien output thong qua recognize() only",
+                "note": "recognizer khong support debug_scan",
             }
 
-        # Annotate frame voi bbox + plate
         annotated = frame.copy()
         for box in debug.get("detect_boxes", []):
             color = (0, 255, 0) if box["confidence"] >= 0.5 else (0, 165, 255)
@@ -313,45 +437,68 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
 
         return jsonify({
             "success": True,
+            "gate": gate_name,
             "raw_frame": raw_b64,
             "annotated_frame": ann_b64,
             "debug": debug,
         })
 
-    # ----- API: IR Sensor + Manual Trigger -----
+    # ----- API: IR Sensor + Manual Trigger (per-gate) -----
 
     @app.route("/api/ir/status")
-    def api_ir_status():
-        """Trang thai IR sensor + thong ke handler."""
+    def api_ir_status_all():
+        """Trang thai IR cua tat ca cong (back-compat: cung tra gate_in shape)."""
+        out = {}
+        for name in (gates.names() if gates else []):
+            cluster = gates.get(name)
+            handler = ir_handlers.get(name)
+            out[name] = {
+                "available": cluster.is_available(),
+                "triggered_now": cluster.is_obstacle(),
+                "stats": handler.stats if handler else None,
+            }
+        # Legacy shape: top-level fields = gate_in
+        gi = out.get("gate_in", {})
         return jsonify({
-            "enabled": ir_sensor is not None,
-            "available": ir_sensor is not None and ir_sensor.is_available(),
-            "triggered_now": ir_sensor.is_triggered() if ir_sensor is not None else False,
-            "pin": ir_sensor.pin if ir_sensor is not None else None,
-            "stats": ir_handler.stats if ir_handler is not None else None,
+            "gates": out,
+            # legacy
+            "enabled": "gate_in" in out,
+            "available": gi.get("available", False),
+            "triggered_now": gi.get("triggered_now", False),
+            "stats": gi.get("stats"),
         })
 
-    @app.route("/api/ir/trigger", methods=["POST"])
-    def api_ir_trigger_manual():
-        """Manually trigger IR handler flow tu web (test khi khong co IR vat ly).
+    @app.route("/api/ir/<name>/status")
+    def api_ir_status_one(name):
+        if gates is None or name not in gates:
+            return jsonify({"success": False, "error": f"Gate '{name}' not found"}), 404
+        cluster = gates.get(name)
+        handler = ir_handlers.get(name)
+        return jsonify({
+            "gate": name,
+            "available": cluster.is_available(),
+            "triggered_now": cluster.is_obstacle(),
+            "stats": handler.stats if handler else None,
+        })
 
-        Goi same handler nhu IR sensor activated -> scan + check whitelist + open barrier.
-        Respect cooldown.
-        """
-        if ir_handler is None:
-            return jsonify({"success": False, "error": "IR handler not configured"}), 503
-        summary = ir_handler.trigger(source="manual_web")
+    def _do_ir_trigger(name):
+        handler = ir_handlers.get(name)
+        if handler is None:
+            return jsonify({"success": False, "error": f"IR handler for '{name}' not configured"}), 503
+        summary = handler.trigger(source="manual_web")
         if summary is None:
             return jsonify({
                 "success": False,
+                "gate": name,
                 "error": "cooldown",
                 "message": "Trigger bi bo qua boi cooldown - thu lai sau",
             }), 429
-        # Cap nhat recent plates list
         if summary.get("plate"):
-            add_recent_plate(summary["plate"], summary.get("confidence", 0))
+            add_recent_plate(summary["plate"], summary.get("confidence", 0),
+                             gate=name)
         return jsonify({
             "success": True,
+            "gate": name,
             "plate_number": summary.get("plate"),
             "confidence": round(summary.get("confidence", 0), 2),
             "allowed": summary.get("allowed", False),
@@ -362,6 +509,15 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
             "plate_image": summary.get("plate_b64"),
         })
 
+    @app.route("/api/ir/trigger", methods=["POST"])
+    def api_ir_trigger_legacy():
+        """Back-compat: trigger gate_in (?gate=gate_out de chuyen)."""
+        return _do_ir_trigger(_resolve_gate_name())
+
+    @app.route("/api/ir/<name>/trigger", methods=["POST"])
+    def api_ir_trigger_one(name):
+        return _do_ir_trigger(name)
+
     @app.route("/api/plate/recent")
     def api_plate_recent():
         limit = request.args.get("limit", 20, type=int)
@@ -371,7 +527,6 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
 
     @app.route("/api/store/status")
     def api_store_status():
-        """Trang thai retention + so luong record + plate images."""
         log_count = len(db.get_log(limit=10**9))
         vehicles_count = len(db.get_all_vehicles())
         plates_count = 0
@@ -396,15 +551,6 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
 
     @app.route("/api/store/clear", methods=["POST"])
     def api_store_clear():
-        """Manual clear store. Body JSON: {target: "log|plates|spots|vehicles|all", older_than_days: int|null}.
-
-        - target=log: xoa parking_log.csv
-        - target=plates: xoa anh trong plates_dir
-        - target=spots: reset spots ve trang thai trong (is_occupied='0')
-        - target=vehicles: xoa whitelist - DANGER
-        - target=all: log + plates + spots (KHONG xoa vehicles)
-        - older_than_days: null -> xoa SACH; >=1 -> chi xoa cu hon N ngay
-        """
         data = request.get_json(silent=True) or {}
         target = (data.get("target") or "").lower()
         otd = data.get("older_than_days")
@@ -444,13 +590,158 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
 
     @app.route("/api/store/retention/run", methods=["POST"])
     def api_retention_run():
-        """Trigger retention scheduler chay 1 lan ngay (skip waiting interval)."""
         if retention is None:
             return jsonify({"success": False, "error": "retention disabled"}), 503
         result = retention.run_once()
         return jsonify({"success": True, **result})
 
-    # ----- MJPEG Camera Streams -----
+    # ----- API: Snapshot (single JPEG) cho map editor -----
+
+    @app.route("/api/snapshot/<cam_name>")
+    def api_snapshot(cam_name):
+        """Tra ve 1 frame JPEG tu camera. Dung lam canvas tinh cho map editor.
+
+        Khac /video/<cam>: stream MJPEG lien tuc.
+        """
+        cam = cameras.get(cam_name)
+        if cam is None:
+            return jsonify({"success": False, "error": f"Camera '{cam_name}' not available"}), 404
+        frame = cam.read()
+        if frame is None:
+            return jsonify({"success": False, "error": "Khong co frame (camera chua san sang)"}), 503
+        ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        if not ok:
+            return jsonify({"success": False, "error": "JPEG encode fail"}), 500
+        h, w = frame.shape[:2]
+        # Headers giup frontend tinh toa do (natural size co the # display size)
+        return Response(buf.tobytes(),
+                        mimetype="image/jpeg",
+                        headers={"X-Frame-Width": str(w), "X-Frame-Height": str(h)})
+
+    # ----- API: Parking map editor -----
+
+    @app.route("/api/parking-map", methods=["GET"])
+    def api_parking_map_get():
+        """Tra ve current spots config tu detector (live, khong tu file)."""
+        if parking_detector is None:
+            return jsonify({"success": False, "error": "Parking detector not configured"}), 503
+        return jsonify({
+            "spots": parking_detector.spots_config,
+            "threshold": parking_detector.threshold,
+        })
+
+    @app.route("/api/parking-map", methods=["PUT"])
+    def api_parking_map_put():
+        """Validate + save spots vao parking_map.json + apply len detector ngay.
+
+        Body JSON: {"spots": [{id, label, x1, y1, x2, y2}, ...]}
+        """
+        if parking_detector is None:
+            return jsonify({"success": False, "error": "Parking detector not configured"}), 503
+        if not parking_map_path:
+            return jsonify({"success": False, "error": "parking_map_path not configured"}), 500
+
+        data = request.get_json(silent=True) or {}
+        spots = data.get("spots")
+        if spots is None:
+            return jsonify({"success": False, "error": "Missing 'spots' field"}), 400
+
+        try:
+            count = parking_detector.update_spots(spots)
+        except ValueError as e:
+            return jsonify({"success": False, "error": f"Invalid spots: {e}"}), 400
+
+        # Persist atomic: write to tmp + rename
+        try:
+            payload = {"spots": parking_detector.spots_config}
+            dir_ = os.path.dirname(parking_map_path)
+            fd, tmp_path = tempfile.mkstemp(dir=dir_, prefix=".parking_map.", suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(payload, f, indent=2, ensure_ascii=False)
+                os.replace(tmp_path, parking_map_path)
+            except Exception:
+                if os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
+                raise
+        except Exception as e:
+            logger.exception("Save parking_map.json fail: %s", e)
+            return jsonify({"success": False, "error": f"Save fail: {e}"}), 500
+
+        # Cap nhat DB spots (sync schema neu them/bot spot)
+        try:
+            db.init_spots(parking_detector.spots_config)
+        except Exception as e:
+            logger.warning("DB sync sau update map: %s", e)
+
+        logger.info("Parking map updated: %d spots saved + applied", count)
+        return jsonify({
+            "success": True,
+            "count": count,
+            "spots": parking_detector.spots_config,
+        })
+
+    # ----- API: Detection threshold (live + persist) -----
+
+    @app.route("/api/detection/threshold", methods=["GET"])
+    def api_threshold_get():
+        if parking_detector is None:
+            return jsonify({"success": False, "error": "Parking detector not configured"}), 503
+        return jsonify({"threshold": parking_detector.threshold})
+
+    @app.route("/api/detection/threshold", methods=["PUT"])
+    def api_threshold_put():
+        """Body JSON: {"threshold": 65, "persist": true}. persist=false chi runtime."""
+        if parking_detector is None:
+            return jsonify({"success": False, "error": "Parking detector not configured"}), 503
+
+        data = request.get_json(silent=True) or {}
+        try:
+            new_thr = parking_detector.update_threshold(data.get("threshold"))
+        except ValueError as e:
+            return jsonify({"success": False, "error": str(e)}), 400
+
+        persist = bool(data.get("persist", True))
+        if persist and overrides_path:
+            try:
+                _write_overrides(overrides_path, "detection",
+                                 {"spot_occupied_threshold": new_thr})
+            except Exception as e:
+                logger.warning("Write overrides fail: %s", e)
+                return jsonify({"success": True, "threshold": new_thr,
+                                "persist_warn": str(e)})
+
+        # Sync vao config dict de /api/parking-map GET tra dung
+        if config is not None:
+            config.setdefault("detection", {})["spot_occupied_threshold"] = new_thr
+
+        logger.info("Detection threshold updated: %d (persist=%s)", new_thr, persist)
+        return jsonify({"success": True, "threshold": new_thr, "persisted": persist})
+
+    # ----- API: Live spot edge_count (cho user tune threshold real-time) -----
+
+    @app.route("/api/parking-map/preview")
+    def api_parking_map_preview():
+        """Chay detect 1 lan tren overview cam. Tra ve edge_count cua moi spot.
+
+        UI dung de hien thi "spot 5: edge=72 (threshold=65 -> OCCUPIED)"
+        khi user keo slider threshold.
+        """
+        if parking_detector is None:
+            return jsonify({"success": False, "error": "Parking detector not configured"}), 503
+        cam = cameras.get("overview")
+        if cam is None:
+            return jsonify({"success": False, "error": "Overview camera not available"}), 503
+        frame = cam.read()
+        if frame is None:
+            return jsonify({"success": False, "error": "No frame"}), 503
+        results = parking_detector.detect(frame)
+        return jsonify({
+            "threshold": parking_detector.threshold,
+            "spots": results,
+        })
+
+    # ----- MJPEG Camera Streams (per-gate) -----
 
     def _mjpeg_gen(camera):
         while True:
@@ -498,32 +789,41 @@ def create_web_app(db, cam_gate=None, cam_overview=None,
                    + jpeg.tobytes() + b"\r\n")
             time.sleep(0.05)
 
+    def _stream_for(name, detect=False):
+        cam = cameras.get(name)
+        if cam is None:
+            return f"Camera {name} disabled", 503
+        gen = _mjpeg_detect_gen(cam) if detect else _mjpeg_gen(cam)
+        return Response(gen, mimetype="multipart/x-mixed-replace; boundary=frame")
+
+    @app.route("/video/gate_in")
+    def video_gate_in():
+        return _stream_for("gate_in")
+
+    @app.route("/video/gate_in/detect")
+    def video_gate_in_detect():
+        return _stream_for("gate_in", detect=True)
+
+    @app.route("/video/gate_out")
+    def video_gate_out():
+        return _stream_for("gate_out")
+
+    @app.route("/video/gate_out/detect")
+    def video_gate_out_detect():
+        return _stream_for("gate_out", detect=True)
+
+    # Back-compat: /video/gate -> gate_in
     @app.route("/video/gate")
-    def video_gate():
-        if cam_gate is None:
-            return "Camera gate disabled", 503
-        return Response(
-            _mjpeg_gen(cam_gate),
-            mimetype="multipart/x-mixed-replace; boundary=frame",
-        )
+    def video_gate_legacy():
+        return _stream_for("gate_in")
 
     @app.route("/video/gate/detect")
-    def video_gate_detect():
-        if cam_gate is None:
-            return "Camera gate disabled", 503
-        return Response(
-            _mjpeg_detect_gen(cam_gate),
-            mimetype="multipart/x-mixed-replace; boundary=frame",
-        )
+    def video_gate_detect_legacy():
+        return _stream_for("gate_in", detect=True)
 
     @app.route("/video/overview")
     def video_overview():
-        if cam_overview is None:
-            return "Camera overview disabled", 503
-        return Response(
-            _mjpeg_gen(cam_overview),
-            mimetype="multipart/x-mixed-replace; boundary=frame",
-        )
+        return _stream_for("overview")
 
     # ----- Serve Plate Images -----
 

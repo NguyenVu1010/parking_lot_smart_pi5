@@ -1,17 +1,24 @@
-"""IRTriggerHandler: glue logic IRSensor -> scan plate -> open barrier.
+"""IRTriggerHandler: glue logic IRSensor -> scan plate -> open gate.
 
 Flow khi IR sensor activated (xe vao tam ngam):
     1. Check cooldown -> bo qua neu vua trigger
     2. scanner.scan_now() -> ScanResult
     3. Khong detect plate -> log + bo qua (khong mo)
-    4. Mode "all" -> mo barrier
+    4. Mode "all" -> mo gate
     5. Mode "whitelist" -> kiem tra db.is_whitelisted -> mo neu OK
     6. Log entry vao DB (qua scanner)
     7. Trigger optional notify_callback (vd cho web UI realtime)
 
-Dung:
-    handler = IRTriggerHandler(scanner, barrier, db, mode="whitelist", action="IN")
-    ir_sensor.when_triggered(handler)   # IR active -> handler() goi
+Param `barrier` accept duck-typed:
+    - `GateCluster.open()` (default trong he 2-cong)
+    - `BarrierServo.open_barrier()` (back-compat)
+    - bat ky object nao co `.open()` hoac `.open_barrier()` method
+
+Dung trong he 2-gate (gate_in + gate_out):
+    handler_in  = IRTriggerHandler(scanner_in,  gate_in_cluster,  db, mode, action="IN")
+    handler_out = IRTriggerHandler(scanner_out, gate_out_cluster, db, mode, action="OUT")
+    gate_in_cluster.on_obstacle(handler_in)    # IR active -> handler() -> open
+    gate_out_cluster.on_obstacle(handler_out)
 """
 
 from __future__ import annotations
@@ -31,8 +38,10 @@ class IRTriggerHandler:
     ----------
     scanner : OnDemandPlateScanner
         Scanner de chup + OCR.
-    barrier : BarrierServo | None
-        Servo dieu khien barrier. Neu None, chi log khong mo.
+    barrier : GateCluster | BarrierServo | None
+        Cum cong / servo dieu khien barrier. Neu None, chi log khong mo.
+        Duck-typed: support `.open()` (GateCluster) hoac `.open_barrier()`
+        (BarrierServo).
     db : DatabaseManager | None
         DB de check whitelist + log_entry. Neu None, skip whitelist.
     mode : str
@@ -173,16 +182,24 @@ class IRTriggerHandler:
 
         if self._barrier is not None:
             try:
-                self._barrier.open_barrier()
+                # Duck-type: GateCluster.open() | BarrierServo.open_barrier()
+                if hasattr(self._barrier, "open_barrier"):
+                    self._barrier.open_barrier()
+                elif hasattr(self._barrier, "open"):
+                    self._barrier.open()
+                else:
+                    raise AttributeError(
+                        f"barrier {type(self._barrier).__name__} has no "
+                        f"open()/open_barrier() method")
                 summary["opened"] = True
                 with self._lock:
                     self._stats["opened"] += 1
                 logger.info(
-                    "Trigger OK: plate=%s opened barrier (auto close after hold_time)",
+                    "Trigger OK: plate=%s opened gate (auto close after hold_time)",
                     result.plate_number,
                 )
             except Exception as e:
-                logger.exception("barrier.open_barrier fail: %s", e)
+                logger.exception("gate open fail: %s", e)
         else:
             logger.warning("Trigger: barrier=None, KHONG mo (plate=%s allowed)",
                            result.plate_number)

@@ -1,77 +1,114 @@
+# PLsm config - 2-gate architecture (gate_in + gate_out song song doc lap)
+#
+# Moi cong = 1 camera + 1 cum cong (servo + IR + LED do/xanh).
+# IR sensor trigger -> scan plate -> check whitelist -> mo cum cong tuong ung.
+# KHONG dung MOG2 direction detect (1 cam phan biet IN/OUT) nua.
+
 cameras:
-  gate:
+  # device_id ho tro 2 dang:
+  #   - int   : V4L2 index (0, 2, 4) - thay doi khi reboot/hotplug, KHONG khuyen nghi
+  #   - str   : path tuyet doi - ON DINH theo cong USB vat ly khi dung udev rule
+  #             (chay `sudo bash tools/setup_camera_udev.sh` 1 lan de cai dat)
+  #
+  # Default dung symlink /dev/cam_<role> tu udev. Neu chua chay setup script,
+  # doi tam ve int (vd 0/2/4) hoac chay setup script.
+  gate_in:
     enabled: true
-    device_id: 0
+    device_id: /dev/cam_gate_in    # udev symlink, fixed cong USB vat ly cua Pi5
+    resolution: [1280, 720]
+  gate_out:
+    enabled: true
+    device_id: /dev/cam_gate_out
     resolution: [1280, 720]
   overview:
-    enabled: false    # true khi cam thu 2 duoc cam
-    device_id: 2
-    resolution: [1280, 720]
+    # DEV LAPTOP TEMP: dung webcam ngoai de test Map editor
+    # Khi deploy len Pi5: doi lai `enabled: false` + `/dev/cam_overview`
+    enabled: true
+    device_id: /dev/video2         # laptop USB webcam (DEV ONLY - kiem tra v4l2-ctl --list-devices)
+    resolution: [640, 480]
+  # ----- HET DEV LAPTOP TEMP -----
 
-servo:
-  enabled: true
-  name: "gate"        # ten servo (BarrierServo nhan name + angle)
-  pin: 18
-  open_angle: 90
-  close_angle: 0
-  hold_time: 5        # giu barrier mo (giay)
+# 2 cum cong - moi cum tu quan ly servo + IR + 2 LED.
+# IR trigger -> handler scan plate -> check mode -> cluster.open() (auto-close hold_time).
+gates:
+  gate_in:
+    enabled: true
+    servo_pin: 18          # BCM 18 (BOARD pin 12, hardware PWM0)
+    ir_pin: 17             # BCM 17 (BOARD pin 11) - FC-51 OUT
+    red_led_pin: 22        # BCM 22 (BOARD pin 15) - LED do (closed)
+    green_led_pin: 23      # BCM 23 (BOARD pin 16) - LED xanh (open)
+    open_angle: -90        # gate_in: close=0, open=-90 (goc am - per memory)
+    close_angle: 0
+    hold_time: 5           # giay giu mo, sau do auto close
+    ir_invert: false       # FC-51 default
+    ir_bounce_time: 0.02
+    safety_hold_on_obstacle: true   # khong dong neu IR dang trigger (tranh ket xe)
+    cooldown: 3.0          # giay min giua 2 IR trigger (debounce mem)
+
+  gate_out:
+    enabled: true
+    servo_pin: 12          # BCM 12 (BOARD pin 32, PWM0 alt)
+    ir_pin: 16             # BCM 16 (BOARD pin 36)
+    red_led_pin: 20        # BCM 20 (BOARD pin 38)
+    green_led_pin: 21      # BCM 21 (BOARD pin 40)
+    open_angle: 90
+    close_angle: 0
+    hold_time: 5
+    ir_invert: false
+    ir_bounce_time: 0.02
+    safety_hold_on_obstacle: false  # cong RA: xe chi ra, khong can safety check
+    cooldown: 3.0
 
 led_7_segment:
   enabled: true
-  data_pin: 5         # 74HC595 DATA cua module dau chuoi
-  clock_pin: 6        # 74HC595 CLK (shared qua chuoi daisy)
-  load_pin: 13        # 74HC595 LOAD / latch (shared)
-  num_digits: 2       # tong digit tren chuoi. 1 module = 2, 2 module noi tiep = 4
-  common_anode: true  # module UHMXE-595-2 la CA. Dat false neu dung CC
-  reverse_order: false   # true neu hien sai thu tu trai-phai sau khi dau noi
+  data_pin: 5              # 74HC595 DATA
+  clock_pin: 6             # 74HC595 CLK
+  load_pin: 13             # 74HC595 LOAD
+  num_digits: 2            # tong digit. 1 module = 2; 2 module noi tiep = 4
+  common_anode: true       # module UHMXE-595-2 la CA
+  reverse_order: false
 
 parking:
   total_spots: 10
-  mode: "all"         # "all" hoac "whitelist"
-
-gate:
-  continuous_detection: true   # true = GatePipeline auto detect motion; false = chi trigger qua scanner
-  default_action: "IN"         # action mac dinh khi scanner log: "IN" | "OUT"
-  ir_sensor:
-    enabled: false             # true = enable IR sensor trigger flow
-    pin: 17                    # BCM GPIO IR OUT (BOARD pin 11)
-    invert: false              # FC-51 default: false. true neu module logic nguoc
-    bounce_time: 0.02          # debounce time (giay)
-    cooldown: 3.0              # giay min giua 2 trigger lien tiep (debounce mem)
+  mode: "all"              # "all" hoac "whitelist"
 
 detection:
-  motion_threshold: 5000
-  spot_occupied_threshold: 50
-  check_interval: 2   # giay
+  # Backend phat hien o do (overview cam):
+  #   - "edge" (default): Canny edge density, nhe, KHONG can model.
+  #                       Stable trong indoor / lighting on dinh.
+  #   - "cnn"           : MobileNetV3-Small binary classifier per ROI.
+  #                       Robust voi anh sang/bong/uot. Can model file:
+  #                       chay `python3 tools/train_parking_classifier.py`
+  #                       de tao data/models/parking_classifier.pt.
+  backend: cnn
+  spot_occupied_threshold: 50    # only for backend=edge: edge_count > N -> OCCUPIED
+  cnn_model: "data/models/parking_classifier.pt"
+  cnn_confidence: 0.5            # only for backend=cnn: P(occupied) > N -> OCCUPIED
+  cnn_image_size: 64
+  check_interval: 2              # giay - chu ky ParkingPipeline check overview cam
 
 recognition:
-  backend: "yolov5"          # "tesseract" | "onnx" | "yolov5" (default)
+  backend: "yolov5"        # "tesseract" | "onnx" | "yolov5" (default)
   detect_model: "data/models/LP_detector_nano_61.pt"
   ocr_model: "data/models/LP_ocr_nano_62.pt"
-  ocr_conf: 0.60             # confidence threshold cho YOLOv5 OCR
+  ocr_conf: 0.60
 
 storage:
   plates_dir: "data/plates/"
   log_file: "logs/app.log"
 
 retention:
-  enabled: true               # true = chay auto retention scheduler
-  keep_days: 30               # giu N ngay log + anh, cu hon thi xoa
-  interval_hours: 24          # chu ky check (24h = daily)
+  enabled: true
+  keep_days: 30
+  interval_hours: 24
 
 web:
   enabled: true
-  host: "0.0.0.0"     # 0.0.0.0 = truy cap tu LAN
+  host: "0.0.0.0"          # 0.0.0.0 = truy cap tu LAN
   port: 5000
 
-# Debug mode: dung test images thay camera that
+# Debug mode: dung anh test thay 2 camera cong
 debug:
-  enabled: false                          # true = dung anh test, false = camera that
-  test_images: "data/test_images/"        # thu muc chua anh test
-  fps: 2                                  # toc do chuyen anh (frames/giay)
-
-# Virtual lines cho direction detection (y coordinate tren frame)
-direction:
-  line_a_y: 200       # line ngoai (gan cong)
-  line_b_y: 400       # line trong (trong bai)
-  min_contour_area: 3000
+  enabled: false
+  test_images: "data/test_images/"
+  fps: 2

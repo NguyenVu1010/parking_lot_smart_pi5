@@ -1,4 +1,18 @@
-"""ParkTerm - He thong bai do xe thong minh (OOP)."""
+"""ParkTerm - He thong bai do xe thong minh (2-gate, IR-driven).
+
+Kien truc:
+    - 2 cong vat ly doc lap (gate_in + gate_out), moi cong = 1 GateCluster
+      (servo + IR + 2 LED) + 1 camera + 1 OnDemandPlateScanner + 1 IRTriggerHandler.
+    - IR sensor activate -> handler scan plate -> mode check -> cluster.open()
+      (event-driven qua gpiozero callback, KHONG can polling thread).
+    - ParkingThread (overview cam) + WebThread + RetentionThread chay song song.
+
+Thread chinh:
+    - ParkingThread: doc overview cam moi N giay -> cap nhat spots + LED
+    - WebThread: Flask dashboard 0.0.0.0:5000
+    - RetentionThread (daemon): xoa log + anh cu
+    - gpiozero callback threads: 2 IR sensor -> 2 handler (no explicit pipeline)
+"""
 
 import json
 import logging
@@ -10,8 +24,7 @@ import time
 import warnings
 
 # Suppress gpiozero PinFactoryFallback noise khi chay tren may dev (khong phai Pi).
-# Hardware modules (BarrierServo, IRSensor, HC595Display, StatusLED) deu da co
-# stub mode khi pin factory fail -> warnings nay safe to ignore.
+# Hardware modules deu da co stub mode khi pin factory fail -> warnings safe.
 warnings.filterwarnings("ignore", category=Warning, module="gpiozero.devices")
 try:
     from gpiozero.exc import PinFactoryFallback  # type: ignore
@@ -24,102 +37,20 @@ import yaml
 from database.db_manager import DatabaseManager
 from database.retention import RetentionScheduler
 from modules.camera_manager import USBCamera, MockCamera
-from modules.direction_detector import MOG2DirectionDetector
+from modules.gate_cluster import GateCluster, MultiGateController
 from modules.led_7_segment import HC595Display
-from modules.parking_detector import EdgeParkingDetector, BaseParkingDetector
-from modules.gate_cluster import IRSensor
+from modules.parking_detector import (
+    BaseParkingDetector, EdgeParkingDetector, create_detector,
+)
 from modules.plate_recognition import create_recognizer
 from modules.plate_scanner import IRTriggerHandler, OnDemandPlateScanner
-from modules.servo_controller import BarrierServo
 from modules.web_ui import create_web_app
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
-class GatePipeline:
-    """Pipeline 1: Camera cong - phat hien xe VAO/RA, OCR, servo."""
-
-    def __init__(self, camera, direction_detector, recognizer,
-                 servo, db, mode, stop_event):
-        self._camera = camera
-        self._direction = direction_detector
-        self._recognizer = recognizer
-        self._servo = servo
-        self._db = db
-        self._mode = mode
-        self._hold_time = servo.hold_time
-        self._stop_event = stop_event
-        self._logger = logging.getLogger("PLsm.Gate")
-
-    def run(self):
-        """Vong lap chinh: doc frame -> direction -> OCR -> servo."""
-        self._logger.info("Gate pipeline bat dau (mode: %s)", self._mode)
-
-        while not self._stop_event.is_set():
-            frame = self._camera.read()
-            if frame is None:
-                time.sleep(0.1)
-                continue
-
-            direction = self._direction.detect(frame)
-            if direction is None:
-                time.sleep(0.05)
-                continue
-
-            self._logger.info("Phat hien xe: huong %s", direction)
-
-            result = self._recognizer.recognize(frame)
-            if result is None:
-                self._logger.warning("Khong nhan dien duoc bien so")
-                time.sleep(0.5)
-                continue
-
-            plate = result["plate_number"]
-            image_path = result["image_path"]
-            self._logger.info(
-                "Bien so: %s (conf: %.2f)", plate, result["confidence"]
-            )
-
-            if direction == "IN":
-                if not self._handle_entry(plate, image_path):
-                    continue
-            elif direction == "OUT":
-                if not self._handle_exit(plate, image_path):
-                    continue
-
-            time.sleep(self._hold_time + 1)
-            self._direction.reset()
-
-        self._logger.info("Gate pipeline ket thuc")
-
-    def _handle_entry(self, plate, image_path):
-        free_spots = self._db.get_free_spots_count()
-        if free_spots <= 0:
-            self._logger.warning("Het cho trong, tu choi xe %s", plate)
-            return False
-
-        if self._mode == "whitelist" and not self._db.is_whitelisted(plate):
-            self._logger.warning("Xe %s khong co trong whitelist", plate)
-            return False
-
-        self._logger.info("Cho phep xe %s VAO (con %d cho)", plate, free_spots)
-        self._servo.open_barrier()
-        self._db.log_entry(plate, "IN", image_path)
-        return True
-
-    def _handle_exit(self, plate, image_path):
-        if not self._db.is_vehicle_inside(plate):
-            self._logger.warning("Xe %s khong co trong bai", plate)
-            return False
-
-        self._logger.info("Cho phep xe %s RA", plate)
-        self._servo.open_barrier()
-        self._db.log_entry(plate, "OUT", image_path)
-        return True
-
-
 class ParkingPipeline:
-    """Pipeline 2: Camera toan canh - phat hien cho trong, cap nhat LED."""
+    """Pipeline: Camera toan canh - phat hien cho trong, cap nhat LED."""
 
     def __init__(self, camera, detector, db, display, check_interval,
                  stop_event):
@@ -160,7 +91,19 @@ class ParkingPipeline:
 
 
 class ParkTerm:
-    """Orchestrator chinh - khoi tao components, chay pipelines, cleanup."""
+    """Orchestrator chinh - khoi tao components, chay pipelines, cleanup.
+
+    Components:
+        - DatabaseManager + RetentionScheduler
+        - 2-3 cameras: gate_in / gate_out / overview (moi cai bat/tat doc lap)
+        - MultiGateController voi 2 cum: gate_in + gate_out
+          (moi cum = servo + IR + LED do/xanh)
+        - 1 recognizer (shared)
+        - 2 OnDemandPlateScanner (moi cai gan voi 1 camera cong)
+        - 2 IRTriggerHandler (action="IN"/"OUT", goi cluster.open() khi allowed)
+        - HC595Display (LED 7-doan tren chuoi 74HC595, hien so cho trong)
+        - ParkingPipeline (overview cam) + Flask web app
+    """
 
     def __init__(self):
         self._config = self._load_yaml("config/config.yaml")
@@ -170,20 +113,25 @@ class ParkTerm:
         self._stop_event = threading.Event()
 
         self._db = None
-        self._cam_gate = None
-        self._cam_overview = None
-        self._servo = None
+        self._cameras: dict = {}        # {"gate_in", "gate_out", "overview"} -> BaseCamera
+        self._gates: MultiGateController = None
+        self._scanners: dict = {}       # {"gate_in", "gate_out"} -> OnDemandPlateScanner
+        self._ir_handlers: dict = {}    # {"gate_in", "gate_out"} -> IRTriggerHandler
         self._display = None
-        self._gate_pipeline = None
+        self._recognizer = None
+        self._parking_detector = None   # EdgeParkingDetector - giu ref de update qua web
         self._parking_pipeline = None
         self._web_app = None
-        self._scanner = None
-        self._recognizer = None
-        self._default_action = "IN"
-        self._ir_sensor = None
-        self._ir_handler = None
         self._retention = None
         self._plates_dir = None
+        self._web_host = "0.0.0.0"
+        self._web_port = 5000
+
+        # Runtime overrides (data/runtime_overrides.json) - dung de persist
+        # cac thay doi tu web (vd threshold) ma khong dung config.yaml.
+        self._overrides_path = os.path.join(
+            BASE_DIR, "data", "runtime_overrides.json")
+        self._apply_overrides()
 
     # ------------------------------------------------------------------
     # Config & Logging
@@ -200,6 +148,28 @@ class ParkTerm:
         path = os.path.join(BASE_DIR, relative_path)
         with open(path, "r", encoding="utf-8") as f:
             return json.load(f)
+
+    def _apply_overrides(self):
+        """Doc data/runtime_overrides.json (neu co) va apply vao self._config.
+
+        Giup persist cac thay doi tu web ma khong sua config.yaml (giu comment).
+        Format: `{"detection": {"spot_occupied_threshold": 65}}` - merge nong vao
+        section cua config.
+        """
+        try:
+            if not os.path.exists(self._overrides_path):
+                return
+            with open(self._overrides_path, "r", encoding="utf-8") as f:
+                overrides = json.load(f)
+        except Exception as e:
+            logging.warning("Loi doc runtime_overrides.json: %s", e)
+            return
+
+        for section, vals in (overrides or {}).items():
+            if not isinstance(vals, dict):
+                continue
+            self._config.setdefault(section, {}).update(vals)
+            logging.info("Override applied: %s = %s", section, vals)
 
     def _setup_logging(self):
         log_dir = os.path.join(BASE_DIR, "logs")
@@ -233,8 +203,147 @@ class ParkTerm:
         root.addHandler(console_handler)
 
     # ------------------------------------------------------------------
-    # Khoi tao components va pipelines
+    # Khoi tao components
     # ------------------------------------------------------------------
+
+    def _init_cameras(self):
+        cfg = self._config
+        debug_cfg = cfg.get("debug", {})
+        use_mock = debug_cfg.get("enabled", False)
+        cam_cfg = cfg.get("cameras", {})
+
+        if use_mock:
+            test_dir = os.path.join(
+                BASE_DIR, debug_cfg.get("test_images", "data/test_images/"))
+            mock_fps = debug_cfg.get("fps", 2)
+            self._logger.info("DEBUG MODE: dung test images tu %s", test_dir)
+
+        for name in ("gate_in", "gate_out", "overview"):
+            sub = cam_cfg.get(name, {})
+            if not sub.get("enabled", False):
+                self._logger.warning("Camera %s: DISABLED trong config", name)
+                continue
+            res = tuple(sub.get("resolution", [1280, 720]))
+            try:
+                if use_mock:
+                    self._cameras[name] = MockCamera(test_dir, res, fps=mock_fps)
+                else:
+                    # device_id co the la int (vd 0) hoac str path
+                    # (vd "/dev/cam_gate_in" tu udev rule). USBCamera handle ca 2.
+                    self._cameras[name] = USBCamera(sub["device_id"], res)
+                self._logger.info(
+                    "Camera %s: SAN SANG (device=%s, res=%dx%d)",
+                    name, sub.get("device_id", "mock"), res[0], res[1])
+            except Exception as e:
+                self._logger.error("Camera %s init fail: %s", name, e)
+
+    def _init_recognizer(self):
+        cfg = self._config
+        rec_cfg = cfg.get("recognition", {})
+        plates_dir = os.path.join(BASE_DIR, cfg["storage"]["plates_dir"])
+        self._plates_dir = plates_dir
+        backend = rec_cfg.get("backend", "yolov5")
+        rec_kwargs = {"plates_dir": plates_dir}
+
+        if backend in ("yolov5", "onnx"):
+            if "detect_model" in rec_cfg:
+                rec_kwargs["detect_model"] = os.path.join(
+                    BASE_DIR, rec_cfg["detect_model"])
+            if "ocr_model" in rec_cfg:
+                rec_kwargs["ocr_model"] = os.path.join(
+                    BASE_DIR, rec_cfg["ocr_model"])
+        if backend == "yolov5" and "ocr_conf" in rec_cfg:
+            rec_kwargs["ocr_conf"] = float(rec_cfg["ocr_conf"])
+
+        self._recognizer = create_recognizer(backend=backend, **rec_kwargs)
+
+        # Sanity check: log loud warning neu recognizer khong load duoc
+        rec_ok = getattr(self._recognizer, "is_available", lambda: True)()
+        if not rec_ok:
+            self._logger.error(
+                "RECOGNIZER (%s) KHONG LOAD DUOC! Moi scan se tra ve no_plate.\n"
+                "    Kiem tra: (1) ban dung dung 'venv/bin/python main.py' chu khong "
+                "phai system python, (2) deps cai dat OK (yolov5, torch hoac onnxruntime), "
+                "(3) model file ton tai (data/models/*.pt) - xem log o tren.",
+                backend,
+            )
+
+    def _init_gates(self):
+        """Khoi tao MultiGateController voi N cum cong (gate_in, gate_out, ...).
+
+        Moi cum = GateCluster(servo + IR + 2 LED). Sau khi init, gan
+        IRTriggerHandler vao on_obstacle callback -> IR active = scan + open.
+        """
+        cfg = self._config
+        gates_cfg = cfg.get("gates", {})
+        mode = cfg["parking"]["mode"]
+
+        self._gates = MultiGateController()
+
+        for gate_name, gcfg in gates_cfg.items():
+            if not gcfg.get("enabled", True):
+                self._logger.warning("Gate %s: DISABLED trong config", gate_name)
+                continue
+            try:
+                cluster = GateCluster(
+                    name=gate_name,
+                    servo_pin=int(gcfg["servo_pin"]),
+                    ir_pin=int(gcfg["ir_pin"]),
+                    red_led_pin=int(gcfg["red_led_pin"]),
+                    green_led_pin=int(gcfg["green_led_pin"]),
+                    open_angle=int(gcfg.get("open_angle", 90)),
+                    close_angle=int(gcfg.get("close_angle", 0)),
+                    hold_time=int(gcfg.get("hold_time", 5)),
+                    ir_invert=bool(gcfg.get("ir_invert", False)),
+                    ir_bounce_time=float(gcfg.get("ir_bounce_time", 0.02)),
+                    safety_hold_on_obstacle=bool(
+                        gcfg.get("safety_hold_on_obstacle", True)),
+                )
+                self._gates.add(cluster)
+            except Exception as e:
+                self._logger.error("Gate %s init fail: %s", gate_name, e)
+                continue
+
+            # Wire scanner + IR handler cho cong nay
+            cam = self._cameras.get(gate_name)
+            if cam is None:
+                self._logger.warning(
+                    "Gate %s: KHONG co camera tuong ung -> scan disabled",
+                    gate_name)
+                continue
+            if self._recognizer is None:
+                self._logger.warning(
+                    "Gate %s: recognizer=None -> scan disabled", gate_name)
+                continue
+
+            scanner = OnDemandPlateScanner(
+                camera=cam, recognizer=self._recognizer, db=self._db,
+            )
+            self._scanners[gate_name] = scanner
+
+            # action: gate_in -> "IN", gate_out -> "OUT", default IN
+            action = "OUT" if gate_name == "gate_out" else "IN"
+            handler = IRTriggerHandler(
+                scanner=scanner,
+                barrier=cluster,            # GateCluster.open() duck-typed
+                db=self._db,
+                mode=mode,
+                action=action,
+                cooldown=float(gcfg.get("cooldown", 3.0)),
+            )
+            self._ir_handlers[gate_name] = handler
+
+            # Goi handler khi IR sensor cua cum nay trigger.
+            # GateCluster._on_ir_triggered() fan out tat ca callback -> handler()
+            cluster.on_obstacle(handler)
+
+            self._logger.info(
+                "Gate %s wired: action=%s mode=%s cooldown=%.1fs "
+                "(servo=%d ir=%d red=%d green=%d)",
+                gate_name, action, mode, handler._cooldown,
+                gcfg["servo_pin"], gcfg["ir_pin"],
+                gcfg["red_led_pin"], gcfg["green_led_pin"],
+            )
 
     def _init_components(self):
         cfg = self._config
@@ -244,50 +353,8 @@ class ParkTerm:
         self._db.init_db()
         self._db.init_spots(self._parking_map["spots"])
 
-        # Cameras
-        debug_cfg = cfg.get("debug", {})
-        use_mock = debug_cfg.get("enabled", False)
-
-        gate_cfg = cfg["cameras"]["gate"]
-        overview_cfg = cfg["cameras"]["overview"]
-
-        if use_mock:
-            test_dir = os.path.join(BASE_DIR, debug_cfg.get("test_images", "data/test_images/"))
-            mock_fps = debug_cfg.get("fps", 2)
-            self._logger.info("DEBUG MODE: dung test images tu %s", test_dir)
-            self._cam_gate = MockCamera(
-                test_dir, tuple(gate_cfg["resolution"]), fps=mock_fps
-            )
-            if overview_cfg.get("enabled", True):
-                self._cam_overview = MockCamera(
-                    test_dir, tuple(overview_cfg["resolution"]), fps=mock_fps
-                )
-        else:
-            if gate_cfg.get("enabled", True):
-                self._cam_gate = USBCamera(
-                    gate_cfg["device_id"], tuple(gate_cfg["resolution"])
-                )
-            else:
-                self._logger.warning("Camera gate: DISABLED trong config")
-
-            if overview_cfg.get("enabled", True):
-                self._cam_overview = USBCamera(
-                    overview_cfg["device_id"], tuple(overview_cfg["resolution"])
-                )
-            else:
-                self._logger.warning("Camera overview: DISABLED trong config")
-
-        # Servo (BarrierServo - API ten + goc)
-        if cfg["servo"].get("enabled", True):
-            self._servo = BarrierServo(
-                name=cfg["servo"].get("name", "gate"),
-                pin=cfg["servo"]["pin"],
-                open_angle=cfg["servo"]["open_angle"],
-                close_angle=cfg["servo"]["close_angle"],
-                hold_time=cfg["servo"]["hold_time"],
-            )
-        else:
-            self._logger.warning("Servo: DISABLED trong config")
+        # Cameras (gate_in, gate_out, overview)
+        self._init_cameras()
 
         # LED 7-segment (74HC595 daisy-chain)
         led_cfg = cfg.get("led_7_segment", {})
@@ -303,125 +370,43 @@ class ParkTerm:
         else:
             self._logger.warning("LED 7-segment: DISABLED trong config")
 
-        # Plate recognizer (dung chung cho gate pipeline + web scan)
-        rec_cfg = cfg.get("recognition", {})
-        plates_dir = os.path.join(BASE_DIR, cfg["storage"]["plates_dir"])
-        self._plates_dir = plates_dir
-        backend = rec_cfg.get("backend", "tesseract")
-        rec_kwargs = {"plates_dir": plates_dir}
+        # Plate recognizer (shared cho ca 2 scanner)
+        self._init_recognizer()
 
-        if backend in ("yolov5", "onnx"):
-            if "detect_model" in rec_cfg:
-                rec_kwargs["detect_model"] = os.path.join(BASE_DIR, rec_cfg["detect_model"])
-            if "ocr_model" in rec_cfg:
-                rec_kwargs["ocr_model"] = os.path.join(BASE_DIR, rec_cfg["ocr_model"])
-        if backend == "yolov5" and "ocr_conf" in rec_cfg:
-            rec_kwargs["ocr_conf"] = float(rec_cfg["ocr_conf"])
+        # 2 cum cong + scanner + IR handler
+        self._init_gates()
 
-        self._recognizer = create_recognizer(backend=backend, **rec_kwargs)
-
-        # Sanity check sau init: log loud warning neu recognizer khong load duoc
-        rec_ok = getattr(self._recognizer, "is_available", lambda: True)()
-        if not rec_ok:
+        # Parking pipeline (overview cam) - giu ref detector cho live reload qua web
+        det_cfg = cfg["detection"]
+        backend = det_cfg.get("backend", "edge")
+        det_kwargs = {
+            "spots_config": self._parking_map["spots"],
+        }
+        if backend == "edge":
+            det_kwargs["threshold"] = det_cfg["spot_occupied_threshold"]
+        elif backend == "cnn":
+            det_kwargs["model_path"] = os.path.join(
+                BASE_DIR,
+                det_cfg.get("cnn_model", "data/models/parking_classifier.pt"))
+            det_kwargs["confidence_threshold"] = float(
+                det_cfg.get("cnn_confidence", 0.5))
+            det_kwargs["image_size"] = int(det_cfg.get("cnn_image_size", 64))
+        try:
+            self._parking_detector = create_detector(backend, **det_kwargs)
+            self._logger.info("Parking detector: %s backend SAN SANG", backend)
+        except Exception as e:
             self._logger.error(
-                "RECOGNIZER (%s) KHONG LOAD DUOC! Moi scan se tra ve no_plate.\n"
-                "    Kiem tra: (1) ban dung dung 'venv/bin/python main.py' chu khong "
-                "phai system python, (2) deps cai dat OK (yolov5, torch hoac onnxruntime), "
-                "(3) model file ton tai (data/models/*.pt) - xem log o tren.",
-                backend,
-            )
-
-        # Plate scanner (trigger-based, dung cho web /api/plate/scan + IR sensor + manual)
-        # Luon init neu co camera + recognizer, doc lap voi GatePipeline.
-        gate_cfg = cfg.get("gate", {})
-        self._default_action = gate_cfg.get("default_action", "IN")
-        if self._cam_gate and self._recognizer:
-            self._scanner = OnDemandPlateScanner(
-                camera=self._cam_gate,
-                recognizer=self._recognizer,
-                db=self._db,
-            )
-            self._logger.info("PlateScanner: SAN SANG (trigger-based)")
-        else:
-            self._scanner = None
-
-        # IR sensor + handler (xe vao tam -> trigger scan -> mo barrier)
-        ir_cfg = gate_cfg.get("ir_sensor", {})
-        if ir_cfg.get("enabled", False) and self._scanner is not None:
-            try:
-                self._ir_sensor = IRSensor(
-                    pin=int(ir_cfg.get("pin", 17)),
-                    invert=bool(ir_cfg.get("invert", False)),
-                    bounce_time=float(ir_cfg.get("bounce_time", 0.02)),
-                )
-                self._ir_handler = IRTriggerHandler(
-                    scanner=self._scanner,
-                    barrier=self._servo,
-                    db=self._db,
-                    mode=cfg["parking"]["mode"],
-                    action=self._default_action,
-                    cooldown=float(ir_cfg.get("cooldown", 3.0)),
-                )
-                if self._ir_sensor.is_available():
-                    self._ir_sensor.when_triggered(self._ir_handler)
-                    self._logger.info(
-                        "IRSensor wired: pin=%d cooldown=%.1fs mode=%s action=%s",
-                        self._ir_sensor.pin, self._ir_handler._cooldown,
-                        self._ir_handler._mode, self._ir_handler._action,
-                    )
-                else:
-                    self._logger.warning(
-                        "IRSensor pin=%d STUB MODE (gpiozero unavailable). "
-                        "Handler co the goi qua /api/ir/trigger de test luong.",
-                        self._ir_sensor.pin,
-                    )
-            except Exception as e:
-                self._logger.error("IRSensor init fail: %s", e)
-                self._ir_sensor = None
-                self._ir_handler = None
-        elif ir_cfg.get("enabled", False):
-            self._logger.warning(
-                "IRSensor enabled trong config nhung scanner=None "
-                "(thieu camera hoac recognizer)"
-            )
-
-        # Gate pipeline continuous (MOG2 motion detect): chi init neu enabled
-        continuous = gate_cfg.get("continuous_detection", True)
-        if self._cam_gate and continuous:
-            dir_cfg = cfg["direction"]
-            direction_detector = MOG2DirectionDetector(
-                line_a_y=dir_cfg["line_a_y"],
-                line_b_y=dir_cfg["line_b_y"],
-                min_contour_area=dir_cfg["min_contour_area"],
-            )
-
-            self._gate_pipeline = GatePipeline(
-                camera=self._cam_gate,
-                direction_detector=direction_detector,
-                recognizer=self._recognizer,
-                servo=self._servo,
-                db=self._db,
-                mode=cfg["parking"]["mode"],
-                stop_event=self._stop_event,
-            )
-            self._logger.info("GatePipeline: SAN SANG (continuous motion detect)")
-        elif self._cam_gate and not continuous:
-            self._logger.info(
-                "GatePipeline: TAT (gate.continuous_detection=false). "
-                "Plate scan chi qua trigger (HTTP /api/plate/scan, IR sensor...)"
-            )
-
-        # Parking pipeline (can cam_overview)
-        if self._cam_overview:
-            det_cfg = cfg["detection"]
-            parking_detector = EdgeParkingDetector(
+                "Parking detector backend=%s init fail: %s. Fallback edge.",
+                backend, e)
+            self._parking_detector = EdgeParkingDetector(
                 spots_config=self._parking_map["spots"],
-                threshold=det_cfg["spot_occupied_threshold"],
+                threshold=det_cfg.get("spot_occupied_threshold", 50),
             )
-
+        cam_overview = self._cameras.get("overview")
+        if cam_overview:
             self._parking_pipeline = ParkingPipeline(
-                camera=self._cam_overview,
-                detector=parking_detector,
+                camera=cam_overview,
+                detector=self._parking_detector,
                 db=self._db,
                 display=self._display,
                 check_interval=det_cfg["check_interval"],
@@ -455,24 +440,29 @@ class ParkTerm:
         if web_cfg.get("enabled", False):
             self._web_app = create_web_app(
                 db=self._db,
-                cam_gate=self._cam_gate,
-                cam_overview=self._cam_overview,
-                servo=self._servo,
+                cameras=self._cameras,
+                gates=self._gates,
                 config=cfg,
-                gate_pipeline=self._gate_pipeline,
                 recognizer=self._recognizer,
-                scanner=self._scanner,
-                ir_sensor=self._ir_sensor,
-                ir_handler=self._ir_handler,
+                scanners=self._scanners,
+                ir_handlers=self._ir_handlers,
                 retention=self._retention,
                 plates_dir=self._plates_dir,
+                parking_detector=self._parking_detector,
+                parking_map_path=os.path.join(BASE_DIR, "config", "parking_map.json"),
+                overrides_path=self._overrides_path,
             )
             self._web_host = web_cfg.get("host", "0.0.0.0")
             self._web_port = web_cfg.get("port", 5000)
         else:
             self._logger.warning("Web dashboard: DISABLED trong config")
 
-        self._logger.info("Tat ca module san sang. Mode: %s", cfg["parking"]["mode"])
+        self._logger.info(
+            "Tat ca module san sang. Mode: %s, gates: %s, cameras: %s",
+            cfg["parking"]["mode"],
+            self._gates.names() if self._gates else [],
+            list(self._cameras.keys()),
+        )
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -482,21 +472,26 @@ class ParkTerm:
         self._logger.info("Dang don dep...")
         if self._retention:
             self._retention.stop()
-        if self._ir_sensor:
-            self._ir_sensor.cleanup()
-        if self._cam_gate:
-            self._cam_gate.release()
-        if self._cam_overview:
-            self._cam_overview.release()
-        if self._servo:
-            self._servo.cleanup()
+        for name, cam in list(self._cameras.items()):
+            try:
+                cam.release()
+            except Exception as e:
+                self._logger.debug("camera %s release: %s", name, e)
+        if self._gates:
+            try:
+                self._gates.cleanup()
+            except Exception as e:
+                self._logger.debug("gates cleanup: %s", e)
         if self._display:
-            self._display.cleanup()
+            try:
+                self._display.cleanup()
+            except Exception as e:
+                self._logger.debug("display cleanup: %s", e)
 
     def run(self):
-        """Khoi dong he thong, chay pipelines, doi tin hieu tat."""
+        """Khoi dong he thong, chay services, doi tin hieu tat."""
         self._logger.info("=" * 60)
-        self._logger.info(">>> KHOI DONG - PLsm - He thong bai do xe thong minh")
+        self._logger.info(">>> KHOI DONG - PLsm - 2-gate IR-driven")
         self._logger.info("=" * 60)
 
         signal.signal(signal.SIGINT, lambda *_: self._stop_event.set())
@@ -510,12 +505,6 @@ class ParkTerm:
         self._logger.info("So cho trong ban dau: %d", free)
 
         threads = []
-        if self._gate_pipeline:
-            threads.append(threading.Thread(
-                target=self._gate_pipeline.run,
-                name="GateThread",
-                daemon=True,
-            ))
         if self._parking_pipeline:
             threads.append(threading.Thread(
                 target=self._parking_pipeline.run,
@@ -535,12 +524,14 @@ class ParkTerm:
                 daemon=True,
             ))
 
-        if not threads:
-            self._logger.warning("Khong co pipeline nao duoc bat!")
-
         for t in threads:
             t.start()
-        self._logger.info("%d pipeline/service dang chay...", len(threads))
+
+        self._logger.info(
+            "%d service dang chay. Gate (%d cum) hoat dong event-driven qua "
+            "IR sensor - khong can polling thread.",
+            len(threads), len(self._gates) if self._gates else 0,
+        )
 
         try:
             while not self._stop_event.is_set():

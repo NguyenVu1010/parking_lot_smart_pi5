@@ -9,17 +9,18 @@
 <body>
 
 <header>
-    <h1>PLsm - Bai do xe thong minh</h1>
+    <h1>PLsm <span class="header-sub">- 2-gate parking</span></h1>
     <div class="header-controls">
         <span id="health-dot" class="health-dot" title="Trang thai he thong"></span>
         <span id="mode-label" class="badge">--</span>
-        <button id="btn-mode" onclick="toggleMode()">Doi che do</button>
+        <button id="btn-mode" data-action="toggle-mode">Doi che do</button>
     </div>
 </header>
 
 <div id="recognizer-warn" class="warn-banner hidden">
-    ⚠ <strong>Recognizer khong san sang</strong> - moi scan se tra "no_plate".
-    Kiem tra: ban dung <code>venv/bin/python main.py</code> chua? Xem log <code>logs/app.log</code>.
+    <strong>Recognizer khong san sang</strong> - moi scan se tra "no_plate".
+    Kiem tra cai dat YOLOv5 (<code>tools/setup_yolov5_pi5.sh</code>) va model file
+    trong <code>data/models/</code>. Xem log <code>logs/app.log</code>.
 </div>
 
 <section class="status-bar">
@@ -35,79 +36,41 @@
         <div class="card-value" id="active-count">--</div>
         <div class="card-label">Xe trong bai</div>
     </div>
-    <div class="card card-ir" id="card-ir">
-        <div class="card-value">
-            <span id="ir-dot" class="ir-dot"></span>
-            <span id="ir-status-text">--</span>
-        </div>
-        <div class="card-label">IR sensor / Scanner</div>
+    <div class="card card-gates" id="gates-status-card">
+        <div class="card-value gates-state-list" id="gates-state-list">--</div>
+        <div class="card-label">Trang thai cong</div>
     </div>
 </section>
 
-<!-- Tab nav -->
 <nav class="tab-nav">
-    <button class="tab-btn active" data-tab="live" onclick="switchTab('live')">Live</button>
-    <button class="tab-btn" data-tab="logs" onclick="switchTab('logs')">Lich su</button>
-    <button class="tab-btn" data-tab="vehicles" onclick="switchTab('vehicles')">Whitelist</button>
-    <button class="tab-btn" data-tab="settings" onclick="switchTab('settings')">Settings &amp; Store</button>
+    <button class="tab-btn active" data-tab="live">Live</button>
+    <button class="tab-btn" data-tab="logs">Lich su</button>
+    <button class="tab-btn" data-tab="vehicles">Whitelist</button>
+    <button class="tab-btn" data-tab="map">Map editor</button>
+    <button class="tab-btn" data-tab="settings">Settings &amp; Store</button>
 </nav>
 
 <!-- TAB: LIVE -->
 <div class="tab-pane active" id="tab-live">
-    <section class="panel gate-trigger">
-        <h2>Cong vao - Trigger nhan dien
+    <!-- Per-gate panels rendered dynamically by JS based on /api/status.gates -->
+    <section class="panel gates-section">
+        <h2>Cong vao &amp; ra
             <span class="actions">
-                <button class="btn-trigger" onclick="triggerIR()" title="Goi handler nhu IR sensor active">
-                    <span class="dot-trigger"></span> Trigger
-                </button>
-                <button class="btn-scan" onclick="scanPlate()" title="Chi scan, khong qua handler/whitelist">Scan only</button>
-                <button class="btn-debug" onclick="debugScan()" title="Show all YOLO bbox + OCR attempts">Debug</button>
                 <label class="toggle-detect">
-                    <input type="checkbox" id="chk-autoscan" onchange="toggleAutoScan()">
-                    Tu dong (3s)
+                    <input type="checkbox" id="chk-detect">
+                    Overlay nhan dien (tang CPU)
                 </label>
             </span>
         </h2>
-        <div class="trigger-result">
-            <div class="trigger-frame" id="scan-frame-wrap">
-                <img id="scan-frame-img" alt="">
-                <div class="trigger-placeholder" id="scan-placeholder">
-                    Bam <strong>Scan</strong> hoac <strong>Trigger</strong> de chup va nhan dien bien so
-                </div>
-                <div class="trigger-spinner" id="scan-spinner"><div class="spinner"></div></div>
-                <div class="trigger-overlay" id="trigger-overlay"></div>
-            </div>
-            <div class="trigger-info">
-                <div class="trigger-plate-row">
-                    <div class="scan-plate-img"><img id="scan-plate-img" alt=""></div>
-                    <div>
-                        <div id="scan-plate-text" class="scan-plate-text">--</div>
-                        <div id="scan-conf" class="scan-conf"></div>
-                    </div>
-                </div>
-                <div class="trigger-meta" id="trigger-meta"></div>
-            </div>
+        <div id="gates-container" class="gates-container">
+            <div class="gates-loading">Dang tai trang thai cong...</div>
         </div>
     </section>
 
-    <section class="panel cameras">
-        <h2>Camera live
-            <label class="toggle-detect">
-                <input type="checkbox" id="chk-detect" onchange="toggleDetect()">
-                Overlay nhan dien
-            </label>
-        </h2>
-        <div class="camera-grid">
-            <div class="camera-box">
-                <h3>Camera cong</h3>
-                <img id="cam-gate" src="/video/gate" alt="Gate camera"
-                     onerror="this.alt='Camera cong: khong kha dung'; this.style.display='none'">
-            </div>
-            <div class="camera-box">
-                <h3>Camera toan canh</h3>
-                <img id="cam-overview" src="/video/overview" alt="Overview camera"
-                     onerror="this.alt='Camera toan canh: khong kha dung'; this.style.display='none'">
-            </div>
+    <section class="panel cameras-overview">
+        <h2>Camera toan canh</h2>
+        <div class="camera-box">
+            <img id="cam-overview" alt="Camera toan canh: chua kha dung">
         </div>
     </section>
 
@@ -115,24 +78,17 @@
         <h2>So do cho do</h2>
         <div id="spots-grid" class="spots-grid"></div>
     </section>
-
-    <section class="panel barrier">
-        <h2>Dieu khien barrier (manual)</h2>
-        <div class="barrier-buttons">
-            <button class="btn-open" onclick="barrierOpen()">Mo barrier</button>
-            <button class="btn-close" onclick="barrierClose()">Dong barrier</button>
-        </div>
-        <div class="hint">Workflow chuan: IR sensor + plate scan tu mo. Manual chi de override.</div>
-    </section>
 </div>
 
 <!-- TAB: LOGS -->
 <div class="tab-pane" id="tab-logs">
     <section class="panel recent-plates">
-        <h2>Bien so da doc gan day</h2>
+        <h2>Bien so doc gan day</h2>
         <div class="table-wrap">
             <table>
-                <thead><tr><th>Thoi gian</th><th>Bien so</th><th>Conf</th></tr></thead>
+                <thead>
+                    <tr><th>Thoi gian</th><th>Cong</th><th>Bien so</th><th>Conf</th></tr>
+                </thead>
                 <tbody id="plates-body"></tbody>
             </table>
         </div>
@@ -142,7 +98,9 @@
         <h2>Lich su vao/ra</h2>
         <div class="table-wrap">
             <table id="log-table">
-                <thead><tr><th>Thoi gian</th><th>Bien so</th><th>Hanh dong</th></tr></thead>
+                <thead>
+                    <tr><th>Thoi gian</th><th>Bien so</th><th>Hanh dong</th></tr>
+                </thead>
                 <tbody id="log-body"></tbody>
             </table>
         </div>
@@ -153,17 +111,85 @@
 <div class="tab-pane" id="tab-vehicles">
     <section class="panel whitelist">
         <h2>Whitelist - Quan ly xe dang ky</h2>
-        <form id="add-form" onsubmit="addVehicle(event)">
-            <input type="text" id="input-plate" placeholder="Bien so (vd 59A1-12345)" required>
-            <input type="text" id="input-owner" placeholder="Chu xe">
+        <form id="add-form">
+            <input type="text" id="input-plate" placeholder="Bien so (vd 59A1-12345)" required autocomplete="off">
+            <input type="text" id="input-owner" placeholder="Chu xe" autocomplete="off">
             <button type="submit">Them</button>
         </form>
         <div class="table-wrap">
             <table id="wl-table">
-                <thead><tr><th>Bien so</th><th>Chu xe</th><th></th></tr></thead>
+                <thead>
+                    <tr><th>Bien so</th><th>Chu xe</th><th></th></tr>
+                </thead>
                 <tbody id="wl-body"></tbody>
             </table>
         </div>
+    </section>
+</div>
+
+<!-- TAB: MAP EDITOR -->
+<div class="tab-pane" id="tab-map">
+    <section class="panel map-editor">
+        <h2>Map editor - vung do xe + threshold
+            <span class="actions">
+                <button class="btn-scan" data-action="map-snapshot">Chup snapshot moi</button>
+                <button class="btn-debug" data-action="map-reload">Reload tu server</button>
+                <button class="btn-clear" data-action="map-save">Luu thay doi</button>
+            </span>
+        </h2>
+        <div class="map-toolbar">
+            <button class="map-mode-btn active" data-action="map-mode-edit"
+                    data-mode="edit" title="Chon + keo dinh polygon">
+                Edit (chon + keo dinh)
+            </button>
+            <button class="map-mode-btn" data-action="map-mode-draw"
+                    data-mode="draw" title="Cham diem tao polygon moi">
+                + Ve vung moi (cham diem)
+            </button>
+            <button class="map-mode-btn" data-action="map-finish-draw"
+                    title="Dong polygon (>=3 dinh)">Hoan tat (Enter)</button>
+            <button class="map-mode-btn" data-action="map-cancel-draw"
+                    title="Huy ve hien tai (ESC)">Huy (ESC)</button>
+            <span id="map-mode-info" class="map-mode-info">Edit mode</span>
+        </div>
+        <div class="map-help hint">
+            <strong>Cach dung:</strong>
+            (1) Bam <em>Chup snapshot</em>.
+            (2) <em>Edit mode</em>: click vung de chon -> keo cham tron de keo dinh; keo trong polygon de di chuyen ca vung.
+            (3) <em>Ve vung moi</em>: bam tung diem tren anh -> bam <em>Hoan tat</em> hoac double-click hoac Enter (>= 3 dinh). ESC de huy.
+            (4) Sua label trong bang. Bam <em>Luu</em>.
+        </div>
+        <div id="map-canvas-wrap" class="map-canvas-wrap">
+            <img id="map-snapshot-img" class="map-snapshot-img" alt="">
+            <svg id="map-overlay" class="map-overlay" preserveAspectRatio="none"></svg>
+            <div id="map-empty-msg" class="map-empty-msg">Bam <strong>Chup snapshot</strong> de bat dau</div>
+        </div>
+        <div class="map-spots-table">
+            <table>
+                <thead><tr><th>ID</th><th>Label</th><th>So dinh</th><th>Bbox</th><th>Edge / threshold</th><th>State</th><th></th></tr></thead>
+                <tbody id="map-spots-body"></tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="panel detection-tune">
+        <h2>Detection threshold
+            <span class="actions">
+                <span class="hint">Edge count > threshold = OCCUPIED. Tang = bot false-positive (xe bo qua); giam = bat ke nhe.</span>
+            </span>
+        </h2>
+        <div class="threshold-row">
+            <label for="threshold-slider">Threshold:</label>
+            <input type="range" id="threshold-slider" min="1" max="500" step="1" value="50">
+            <input type="number" id="threshold-input" min="1" max="100000" value="50">
+            <label class="toggle-detect">
+                <input type="checkbox" id="threshold-persist" checked>
+                Persist (data/runtime_overrides.json)
+            </label>
+            <button class="btn-scan" data-action="threshold-apply">Apply</button>
+            <button class="btn-debug" data-action="threshold-preview">Preview live</button>
+        </div>
+        <div id="threshold-preview-result" class="threshold-preview"></div>
     </section>
 </div>
 
@@ -189,30 +215,75 @@
             <label>Older than (days):
                 <input type="number" id="clear-days" min="1" placeholder="Trong = xoa SACH">
             </label>
-            <button class="btn-clear" onclick="clearStore()">Xoa</button>
+            <button class="btn-clear" data-action="clear-store">Xoa</button>
         </div>
         <div id="clear-result" class="clear-result"></div>
     </section>
 
     <section class="panel store-retention">
         <h2>Auto retention scheduler
-            <button class="btn-scan" onclick="runRetentionNow()" title="Chay scheduler 1 lan ngay">Run now</button>
+            <button class="btn-scan" data-action="run-retention" title="Chay scheduler 1 lan ngay">Run now</button>
         </h2>
         <div id="retention-info"></div>
     </section>
 </div>
 
+<!-- Per-gate panel template -->
+<template id="gate-panel-tpl">
+    <article class="gate-card" data-gate="">
+        <header class="gate-card-header">
+            <h3 class="gate-name"></h3>
+            <span class="gate-state-badge">--</span>
+        </header>
+
+        <div class="gate-stream">
+            <img class="gate-stream-img" alt="">
+            <span class="gate-ir-indicator" title="IR sensor">
+                <span class="ir-dot"></span><span class="ir-text">--</span>
+            </span>
+        </div>
+
+        <div class="gate-actions">
+            <button class="btn-trigger" data-gate-action="trigger">
+                <span class="dot-trigger"></span> Trigger
+            </button>
+            <button class="btn-scan" data-gate-action="scan">Scan only</button>
+            <button class="btn-debug" data-gate-action="debug">Debug</button>
+            <button class="btn-open" data-gate-action="open" title="Manual override">Mo</button>
+            <button class="btn-close" data-gate-action="close" title="Manual override">Dong</button>
+        </div>
+
+        <div class="gate-result-frame">
+            <img class="gate-result-img" alt="">
+            <div class="gate-result-placeholder">Bam <strong>Scan</strong> hoac <strong>Trigger</strong> de chup</div>
+            <div class="gate-result-spinner"><div class="spinner"></div></div>
+            <div class="gate-result-overlay"></div>
+        </div>
+
+        <div class="gate-result-info">
+            <div class="gate-plate-row">
+                <div class="gate-plate-thumb"><img class="gate-plate-img" alt=""></div>
+                <div class="gate-plate-text-wrap">
+                    <div class="gate-plate-text">--</div>
+                    <div class="gate-plate-conf"></div>
+                </div>
+            </div>
+            <div class="gate-meta"></div>
+        </div>
+    </article>
+</template>
+
 <!-- Debug Modal -->
-<div id="debug-modal" class="modal hidden" onclick="if(event.target===this)closeDebug()">
+<div id="debug-modal" class="modal hidden" data-action="close-debug-bg">
     <div class="modal-content">
         <div class="modal-header">
-            <h2>Scan Debug</h2>
-            <button class="btn-close-modal" onclick="closeDebug()">×</button>
+            <h2>Scan Debug <span id="debug-gate-name" class="badge"></span></h2>
+            <button class="btn-close-modal" data-action="close-debug" aria-label="Close">×</button>
         </div>
         <div class="modal-body">
             <div class="debug-grid">
                 <div>
-                    <h3>Raw frame (camera output)</h3>
+                    <h3>Raw frame</h3>
                     <img id="debug-raw" alt="">
                 </div>
                 <div>

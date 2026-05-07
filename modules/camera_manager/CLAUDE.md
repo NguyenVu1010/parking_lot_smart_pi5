@@ -21,7 +21,10 @@ camera_manager/
 - `release() -> None` (abstract): dung thread + giai phong
 
 ### `USBCamera(BaseCamera)`
-- `__init__(device_id, resolution)`: mo `cv2.VideoCapture(device_id)`, start daemon thread
+- `__init__(device_id, resolution)`: mo `cv2.VideoCapture(device_id)`, start daemon thread.
+  `device_id` chap nhan `int` (vd `0` -> `/dev/video0`) HOAC `str` path
+  (vd `/dev/video0`, `/dev/cam_gate_in` - symlink tu udev rule). Str path
+  on dinh theo cong USB vat ly + survival reboot/hotplug.
 - **KHONG raise** neu khong mo duoc -> set `_available=False`, thread se thu open lai moi `PENDING_RETRY_INTERVAL=5s` (graceful: cam vao sau khi app khoi dong se tu nhan)
 - `is_available() -> bool`: True neu cap dang mo + read OK
 - `read()` tra **copy** cua frame buffer (tranh race khi caller mutate); None neu pending mode
