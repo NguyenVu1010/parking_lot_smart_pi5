@@ -94,7 +94,8 @@ class IRTriggerHandler:
         """Goi tu IR callback. Return summary dict de caller co the inspect."""
         return self.trigger()
 
-    def trigger(self, source: str = "ir_sensor") -> Optional[dict]:
+    def trigger(self, source: str = "ir_sensor",
+                bypass_whitelist: bool = False) -> Optional[dict]:
         """Xu ly 1 trigger event. Return summary dict.
 
         Args:
@@ -144,9 +145,9 @@ class IRTriggerHandler:
         with self._lock:
             self._stats["scans_ok"] += 1
 
-        # Whitelist check
+        # Whitelist check (skip if bypass_whitelist=True)
         allowed = True
-        if self._mode == "whitelist":
+        if self._mode == "whitelist" and not bypass_whitelist:
             if self._db is None:
                 logger.warning("Mode=whitelist nhung db=None -> deny tat ca")
                 allowed = False

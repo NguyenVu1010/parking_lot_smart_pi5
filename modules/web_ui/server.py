@@ -908,6 +908,33 @@ def create_web_app(db, cameras=None, gates=None, config=None,
                 return jsonify({"success": False, "error": f"lcd write fail: {e}"}), 500
         return jsonify({"success": True, "text": text})
 
+    # ----- API: Camera FPS control (runtime override) -----
+
+    @app.route("/api/cameras/<name>/fps", methods=["GET"])
+    def api_cam_fps_get(name):
+        if cameras is None or name not in cameras:
+            return jsonify({"success": False, "error": "camera not found"}), 404
+        cam = cameras[name]
+        fps = cam.get_fps() if hasattr(cam, "get_fps") else None
+        return jsonify({"name": name, "fps": fps})
+
+    @app.route("/api/cameras/<name>/fps", methods=["POST"])
+    def api_cam_fps_set(name):
+        if cameras is None or name not in cameras:
+            return jsonify({"success": False, "error": "camera not found"}), 404
+        cam = cameras[name]
+        if not hasattr(cam, "set_fps"):
+            return jsonify({"success": False, "error": "set_fps not supported"}), 501
+        data = request.get_json(silent=True) or {}
+        try:
+            fps = int(data.get("fps", 0))
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "error": "fps must be int"}), 400
+        if fps < 1 or fps > 30:
+            return jsonify({"success": False, "error": "fps must be 1..30"}), 400
+        ok = cam.set_fps(fps)
+        return jsonify({"success": ok, "name": name, "fps": cam.get_fps()})
+
     # ----- MJPEG Camera Streams (per-gate) -----
 
     def _mjpeg_gen(camera):

@@ -16,14 +16,17 @@ cameras:
     enabled: true
     device_id: /dev/cam_gate_in    # udev symlink, fixed cong USB vat ly cua Pi5
     resolution: [640, 480]         # giam tu 1280x720 de tiet kiem dong (~400mA/cam)
+    fps: 10                # default 10 FPS (UI co the override)
   gate_out:
     enabled: true
     device_id: /dev/cam_gate_out
     resolution: [640, 480]         # giam tu 1280x720
+    fps: 10                # default 10 FPS (UI co the override)
   overview:
     enabled: true
     device_id: /dev/cam_overview   # udev symlink, fixed cong USB vat ly cua Pi5
     resolution: [640, 480]
+    fps: 10                # default 10 FPS (UI co the override)
 # 2 cum cong - moi cum tu quan ly servo + IR + 2 LED.
 # IR trigger -> handler scan plate -> check mode -> cluster.open() (auto-close hold_time).
 gates:
@@ -108,9 +111,9 @@ lcd:
   default_line1: "PLsm"    # text mac dinh dong 1; doi tren Web UI Settings
 
 vision_trigger:
-  enabled: false
-  sustain_s: 0.5         # giay plate phai duoc thay lien tuc -> trigger
-  sample_fps: 1          # frame per second sample (3 = ~333ms/frame, 33% CPU/cam)
+  enabled: true
+  sustain_s: 1.0         # giay plate phai duoc thay lien tuc -> trigger
+  sample_fps: 2          # frame per second sample (3 = ~333ms/frame, 33% CPU/cam)
   cooldown_s: 3.0        # giay sau trigger khong detect lai
 
 web:

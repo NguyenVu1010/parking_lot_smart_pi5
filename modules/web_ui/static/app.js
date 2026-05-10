@@ -660,6 +660,26 @@
             case "run-retention":       runRetentionNow(); break;
             case "remove-vehicle":      removeVehicle(btn.dataset.plate); break;
             case "training-capture":    TrainingLabel.captureSnapshot(); break;
+            case "cam-fps-apply": {
+                const camName = btn.dataset.cam;
+                const slider = $(`.fps-slider[data-cam="${camName}"]`);
+                const valLabel = $(`.fps-value[data-cam="${camName}"]`);
+                const status = $("#cam-fps-status");
+                const fps = parseInt(slider.value, 10);
+                api(`/api/cameras/${camName}/fps`, {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({fps}),
+                }).then(r => {
+                    if (r.data && r.data.success) {
+                        if (status) status.textContent = `${camName}: ${r.data.fps} FPS OK`;
+                        if (valLabel) valLabel.textContent = r.data.fps;
+                    } else {
+                        if (status) status.textContent = `Loi: ${(r.data && r.data.error) || "fail"}`;
+                    }
+                });
+                break;
+            }
             case "lcd-set": {
                 const inp = $("#lcd-text-input");
                 const status = $("#lcd-status");

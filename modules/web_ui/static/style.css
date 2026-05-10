@@ -974,3 +974,25 @@ td.dim { color: var(--text-dim); font-size: 0.78rem; }
     background: #dc3c3c;
     transform: scale(1.15);
 }
+
+/* ===== Camera FPS panel ===== */
+.cam-fps-form { display: flex; flex-direction: column; gap: 8px; }
+.cam-fps-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.cam-fps-row label {
+    min-width: 80px;
+    font-weight: 600;
+}
+.cam-fps-row input[type="range"] {
+    flex: 1;
+    max-width: 300px;
+}
+.cam-fps-row .fps-value {
+    min-width: 30px;
+    text-align: right;
+    font-weight: 700;
+    color: #4a90e2;
+}

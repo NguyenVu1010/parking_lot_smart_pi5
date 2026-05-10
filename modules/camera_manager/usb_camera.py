@@ -42,12 +42,14 @@ class USBCamera(BaseCamera):
     RECONNECT_ATTEMPTS = 3
     PENDING_RETRY_INTERVAL = 5.0   # giay giua cac lan thu open khi chua co cam
 
-    def __init__(self, device_id, resolution: tuple[int, int]) -> None:
+    def __init__(self, device_id, resolution: tuple[int, int],
+                 fps: int = 30) -> None:
         super().__init__(resolution)
         # cv2.VideoCapture chap nhan int hoac str path. Gom rieng de log dep.
         if isinstance(device_id, str) and device_id.isdigit():
             device_id = int(device_id)
         self._device_id = device_id
+        self._fps = max(1, min(60, int(fps)))
 
         self._cap = None
         self._frame: np.ndarray | None = None
@@ -84,7 +86,7 @@ class USBCamera(BaseCamera):
             cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.resolution[0])
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.resolution[1])
-            cap.set(cv2.CAP_PROP_FPS, 30)
+            cap.set(cv2.CAP_PROP_FPS, self._fps)
             with self._lock:
                 # Release cap cu neu co
                 if self._cap is not None:
@@ -102,6 +104,33 @@ class USBCamera(BaseCamera):
         except Exception as e:
             logger.warning("Camera %s open exception: %s", self._device_id, e)
             return False
+
+    def set_fps(self, fps: int) -> bool:
+        """Doi FPS runtime (release + reopen cam, gay 1-2s gian doan)."""
+        try:
+            new_fps = max(1, min(60, int(fps)))
+        except (TypeError, ValueError):
+            logger.warning("set_fps invalid: %r", fps)
+            return False
+        if new_fps == self._fps:
+            return True
+        with self._lock:
+            self._fps = new_fps
+            if self._cap is not None:
+                try:
+                    self._cap.release()
+                except Exception:
+                    pass
+                self._cap = None
+                self._available = False
+        # Reopen with new fps
+        ok = self._try_open_capture(log_level=logging.INFO)
+        logger.info("Camera %s set_fps=%d (reopen=%s)",
+                    self._device_id, new_fps, ok)
+        return ok
+
+    def get_fps(self) -> int:
+        return self._fps
 
     def is_available(self) -> bool:
         return self._available and self._running

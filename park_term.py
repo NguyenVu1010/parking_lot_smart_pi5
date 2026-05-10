@@ -247,7 +247,7 @@ class ParkTerm:
                 else:
                     # device_id co the la int (vd 0) hoac str path
                     # (vd "/dev/cam_gate_in" tu udev rule). USBCamera handle ca 2.
-                    self._cameras[name] = USBCamera(sub["device_id"], res)
+                    self._cameras[name] = USBCamera(sub["device_id"], res, fps=int(sub.get("fps", 30)))
                 self._logger.info(
                     "Camera %s: SAN SANG (device=%s, res=%dx%d)",
                     name, sub.get("device_id", "mock"), res[0], res[1])

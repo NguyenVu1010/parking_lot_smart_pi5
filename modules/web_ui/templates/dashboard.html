@@ -232,6 +232,32 @@
         <p class="training-help">Dong 2 cua LCD tu hien thi <em>Xe:X Cho:Y</em> tu CNN cam overview.</p>
     </section>
 
+    <section class="panel cam-fps-panel">
+        <h2>Camera FPS (runtime override)</h2>
+        <p class="training-help">Default 10 FPS (xem config.yaml). Slider thay doi runtime, gay 1-2s stream gap.</p>
+        <div class="cam-fps-form">
+            <div class="cam-fps-row" data-cam="gate_in">
+                <label>gate_in:</label>
+                <input type="range" min="1" max="30" value="10" class="fps-slider" data-cam="gate_in">
+                <span class="fps-value" data-cam="gate_in">10</span>
+                <button class="btn" data-action="cam-fps-apply" data-cam="gate_in">Apply</button>
+            </div>
+            <div class="cam-fps-row" data-cam="gate_out">
+                <label>gate_out:</label>
+                <input type="range" min="1" max="30" value="10" class="fps-slider" data-cam="gate_out">
+                <span class="fps-value" data-cam="gate_out">10</span>
+                <button class="btn" data-action="cam-fps-apply" data-cam="gate_out">Apply</button>
+            </div>
+            <div class="cam-fps-row" data-cam="overview">
+                <label>overview:</label>
+                <input type="range" min="1" max="30" value="10" class="fps-slider" data-cam="overview">
+                <span class="fps-value" data-cam="overview">10</span>
+                <button class="btn" data-action="cam-fps-apply" data-cam="overview">Apply</button>
+            </div>
+            <span id="cam-fps-status" class="lcd-status"></span>
+        </div>
+    </section>
+
     <section class="panel store-retention">
         <h2>Auto retention scheduler
             <button class="btn-scan" data-action="run-retention" title="Chay scheduler 1 lan ngay">Run now</button>
