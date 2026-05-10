@@ -16,9 +16,6 @@ import numpy as np
 
 logger_top = logging.getLogger(__name__)
 
-# Module-level lock: serialize YOLOv5 OCR across instances
-_OCR_LOCK = threading.Lock()
-
 
 def _is_valid_plate(text) -> bool:
     if not text:
@@ -130,8 +127,7 @@ class VisionTriggerHandler:
             # === Full OCR (only when motion detected) ===
             plate_text: Optional[str] = None
             try:
-                with _OCR_LOCK:
-                    result = self._recognizer.recognize(frame)
+                result = self._recognizer.recognize(frame)
                 if result and isinstance(result, dict):
                     plate_text = result.get("plate_number")
             except Exception as e:
