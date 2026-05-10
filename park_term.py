@@ -313,6 +313,23 @@ class ParkTerm:
                 backend,
             )
 
+    def _make_notify_cb(self, gate_name):
+        """Wrapper: chuyen IRTriggerHandler.summary -> set_last_scan + add_recent_plate."""
+        from modules.web_ui import set_last_scan, add_recent_plate
+        def _cb(summary):
+            try:
+                set_last_scan(gate_name, summary)
+                if summary.get("plate") and summary.get("plate") not in ("no_plate", "unknown"):
+                    add_recent_plate(
+                        plate_number=summary.get("plate", ""),
+                        confidence=summary.get("confidence", 0.0),
+                        image_path="",
+                        gate=gate_name,
+                    )
+            except Exception:
+                pass
+        return _cb
+
     def _init_gates(self):
         """Khoi tao MultiGateController voi N cum cong (gate_in, gate_out, ...).
 
@@ -369,6 +386,7 @@ class ParkTerm:
             # action: gate_in -> "IN", gate_out -> "OUT", default IN
             action = "OUT" if gate_name == "gate_out" else "IN"
             handler = IRTriggerHandler(
+                notify_callback=self._make_notify_cb(gate_name),
                 scanner=scanner,
                 barrier=cluster,            # GateCluster.open() duck-typed
                 db=self._db,

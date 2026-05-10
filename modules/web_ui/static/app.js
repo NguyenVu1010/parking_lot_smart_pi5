@@ -999,12 +999,58 @@
     })();
     window.__plsm_overview_overlay = OverviewOverlay;
 
+    // ===== Auto-scan result polling per gate =====
+    const lastSeenScanTs = {};
+
+    async function fetchAutoScanResults() {
+        for (const gateName of state.gates) {
+            try {
+                const r = await api(`/api/gates/${gateName}/last_scan`);
+                if (!r.data || !r.data.result) continue;
+                const result = r.data.result;
+                const ts = result._ts || 0;
+                if (ts <= (lastSeenScanTs[gateName] || 0)) continue;
+                lastSeenScanTs[gateName] = ts;
+                displayAutoScanResult(gateName, result);
+            } catch (e) {}
+        }
+    }
+
+    function displayAutoScanResult(gateName, result) {
+        const node = gateNode(gateName);
+        if (!node) return;
+        const resultImg = node.querySelector(".gate-result-img");
+        const plateImg = node.querySelector(".gate-plate-img");
+        const plateThumbWrap = node.querySelector(".gate-plate-thumb");
+        if (resultImg && result.frame_b64) {
+            resultImg.src = "data:image/jpeg;base64," + result.frame_b64;
+            resultImg.style.display = "";
+        }
+        if (plateImg && result.plate_b64) {
+            plateImg.src = "data:image/jpeg;base64," + result.plate_b64;
+            if (plateThumbWrap) plateThumbWrap.style.display = "";
+        }
+        // Show plate text + status banner
+        let banner = node.querySelector(".gate-auto-result");
+        if (!banner) {
+            banner = document.createElement("div");
+            banner.className = "gate-auto-result";
+            node.appendChild(banner);
+        }
+        const allowed = result.allowed ? "ALLOWED" : (result.error === "no_plate" ? "NO_PLATE" : "DENIED");
+        const plateName = result.plate || "—";
+        const conf = result.confidence ? `(${(result.confidence*100).toFixed(0)}%)` : "";
+        banner.textContent = `[AUTO] ${plateName} ${conf} ${allowed} · ${(result.source || "").substring(0,30)}`;
+        banner.className = "gate-auto-result " + (result.opened ? "ok" : "warn");
+    }
+
     // ===== Polling =====
     function startPolling() {
         stopPolling();
         state.polling.timers.push(setInterval(fetchStatus, 2000));
         state.polling.timers.push(setInterval(fetchSpots, 2000));
         state.polling.timers.push(setInterval(fetchLog, 5000));
+        state.polling.timers.push(setInterval(fetchAutoScanResults, 1500));
         state.polling.active = true;
     }
 

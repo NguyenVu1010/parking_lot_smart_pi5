@@ -112,7 +112,7 @@ lcd:
 
 vision_trigger:
   enabled: true
-  sustain_s: 1.0         # giay plate phai duoc thay lien tuc -> trigger
+  sustain_s: 0.5         # giay plate phai duoc thay lien tuc -> trigger
   sample_fps: 1          # 1 FPS giam OCR load
   cooldown_s: 3.0        # giay sau trigger khong detect lai
 

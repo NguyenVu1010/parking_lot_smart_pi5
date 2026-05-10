@@ -117,12 +117,12 @@ class VisionTriggerHandler:
                 motion_score = float(diff.mean())
             prev_gray = small
 
-            if motion_score < self._motion_threshold:
-                # Scene static -> skip expensive OCR, sleep longer
-                last_plate = None
-                first_seen_time = 0.0
+            if motion_score < self._motion_threshold and last_plate is None:
+                # Scene static AND not tracking -> skip OCR (idle save)
                 time.sleep(self._sample_period * 2)
                 continue
+            # Note: khi dang track plate (last_plate is not None), VAN run OCR
+            # du scene tinh -> dam bao sustain check khong bi reset
 
             # === Full OCR (only when motion detected) ===
             plate_text: Optional[str] = None

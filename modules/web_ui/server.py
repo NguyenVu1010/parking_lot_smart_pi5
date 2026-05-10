@@ -935,6 +935,14 @@ def create_web_app(db, cameras=None, gates=None, config=None,
         ok = cam.set_fps(fps)
         return jsonify({"success": ok, "name": name, "fps": cam.get_fps()})
 
+    @app.route("/api/gates/<name>/last_scan", methods=["GET"])
+    def api_gate_last_scan(name):
+        from modules.web_ui import get_last_scan
+        result = get_last_scan(name)
+        if result is None:
+            return jsonify({"success": True, "result": None})
+        return jsonify({"success": True, "result": result})
+
     # ----- MJPEG Camera Streams (per-gate) -----
 
     def _mjpeg_gen(camera):
