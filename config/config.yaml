@@ -113,7 +113,7 @@ lcd:
 vision_trigger:
   enabled: true
   sustain_s: 1.0         # giay plate phai duoc thay lien tuc -> trigger
-  sample_fps: 2          # frame per second sample (3 = ~333ms/frame, 33% CPU/cam)
+  sample_fps: 1          # frame per second sample (3 = ~333ms/frame, 33% CPU/cam)
   cooldown_s: 3.0        # giay sau trigger khong detect lai
 
 web:
