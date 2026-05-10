@@ -235,6 +235,41 @@ class PWMServoController(BaseServoController):
     def is_available(self) -> bool:
         return bool(self._available) and not self._closed
 
+    def set_angle_ramp(self, target, step_deg: float = 15.0,
+                       step_delay: float = 0.04) -> bool:
+        """Ramp servo to target trong nhieu buoc nho de giam peak current.
+
+        Thay vi jump 1 phat (servo full torque -> peak ~600mA SG90),
+        chia thanh nhieu buoc step_deg do voi step_delay giay giua moi buoc.
+
+        Tac dung:
+        - Peak current giam 30-50% (servo khong can full torque moi buoc)
+        - Voltage sag tren rail giam -> Pi 5V on dinh hon
+        - Tong thoi gian quay tang ~2-3 lan (vd 90 do: 240ms thay 100ms)
+
+        Tra ve True neu buoc cuoi thanh cong.
+        """
+        if self._closed:
+            return False
+        a = _coerce_float(target)
+        if a is None:
+            logger.warning("PWMServo[%s] ramp invalid target: %r", self.name, target)
+            return False
+        clamped = max(self.min_angle, min(self.max_angle, a))
+        current = self._current_angle if self._current_angle is not None else clamped
+        delta = clamped - current
+        if abs(delta) <= step_deg:
+            return self.set_angle(clamped)
+        steps = int(abs(delta) / step_deg)
+        direction = 1 if delta > 0 else -1
+        angle = current
+        for _ in range(steps):
+            angle += direction * step_deg
+            self.set_angle(angle)
+            time.sleep(step_delay)
+        # Buoc cuoi cung den dung target
+        return self.set_angle(clamped)
+
     def set_angle(self, angle) -> bool:
         """Quay servo toi goc. Return True neu hardware thuc su apply.
 

@@ -106,7 +106,7 @@ Bit-bang MSB-first qua `gpiozero.DigitalOutputDevice`. Static (không multiplex 
 | Image processing | OpenCV 4.10 (`opencv-python-headless`) | Không cần X11 (chạy headless) |
 | OCR engine (fallback) | Tesseract 5.5 + `tesseract-ocr-vie` | Cài qua apt |
 | OCR Python bindings | `pytesseract` | Wraps tesseract CLI |
-| AI inference (default) | `torch` CPU + `yolov5` package | 2 model nano `.pt` (~7 MB total). Cài qua `tools/setup_yolov5_pi5.sh` (community wheel cho aarch64 Bookworm) |
+| AI inference (default) | `torch` CPU + `yolov5` package | 2 model nano `.pt` (~7 MB total). Cài qua `setup.sh` (phase yolov5 — community wheel cho aarch64 Bookworm) |
 | AI inference (alt) | `onnxruntime` | YOLOv8n + CRNN |
 | AI parking classifier | MobileNetV3-Small TorchScript | 4.5 MB · 64×64 input · ImageNet pretrained → fine-tune |
 | GPIO abstraction | `gpiozero` 2.x + `RPi.GPIO` backend | Stub mode tự động khi không có hardware |
@@ -116,8 +116,8 @@ Bit-bang MSB-first qua `gpiozero.DigitalOutputDevice`. Static (không multiplex 
 | Storage | 3 file CSV (`vehicles.csv`, `parking_log.csv`, `parking_spots.csv`) + thư mục `data/plates/` | KHÔNG dùng SQLite |
 | Logging | `logging.handlers.RotatingFileHandler` (2 MB × 5 backup) → `logs/app.log` + console | Format: `time | level | thread | logger | msg` |
 | Camera I/O | OpenCV `VideoCapture` USB (UVC) | Optional `picamera2` cho CSI camera |
-| Process supervision | systemd `parking_lot.service` (`Restart=always`, `TimeoutStopSec=30s`) | Cài qua `tools/install_systemd.sh` |
-| Camera port pinning | udev rule `SUBSYSTEM=="video4linux", KERNELS=="X-Y.Z", SYMLINK+="cam_<role>"` | Cài qua `tools/setup_camera_udev.sh` |
+| Process supervision | systemd `parking_lot.service` (`Restart=always`, `TimeoutStopSec=30s`) | Cài qua `setup.sh --systemd` (unit inline, không có `.service` file riêng) |
+| Camera port pinning | udev rule `SUBSYSTEM=="video4linux", KERNELS=="X-Y.Z", SYMLINK+="cam_<role>"` | Cài qua `setup.sh --udev` (interactive wizard) |
 
 ---
 
@@ -131,9 +131,8 @@ parking_lot_smart_pi5/
 ├── main.py                       ← entry point: ParkTerm().run()
 ├── park_term.py                  ← Orchestrator (~545 LOC, 3 lớp con)
 ├── requirements.txt
-├── setup.sh                      ← apt + pip + verify (idempotent)
+├── setup.sh                      ← all-in-one: apt + pip + yolov5 + udev + systemd + verify
 ├── run_tests.sh                  ← chạy 15 file test
-├── parking_lot.service           ← systemd unit
 ├── .claude/settings.json
 │
 ├── config/
@@ -176,9 +175,6 @@ parking_lot_smart_pi5/
 │
 ├── tools/                        ← CLI tools (chạy tay)
 │   ├── CLAUDE.md
-│   ├── setup_camera_udev.sh      ← map USB physical port → /dev/cam_<role>
-│   ├── install_systemd.sh        ← cài / gỡ parking_lot.service
-│   ├── setup_yolov5_pi5.sh       ← cài torch CPU + yolov5
 │   ├── generate_synthetic_parking_data.py
 │   ├── train_parking_classifier.py
 │   ├── generate_test_images.py
@@ -472,7 +468,7 @@ Yolov5Recognizer (DEFAULT)
  │   deskew (CLAHE + Hough lines + rotate) + parse_plate_from_chars (1 dòng / 2 dòng VN)
  │   thiếu deps/model → log error, _available=False, recognize() trả None
  │   Pi5: ~0.5–1 fps full pipeline, ~600 MB RAM với 2 model
- └─ Setup: bash tools/setup_yolov5_pi5.sh
+ └─ Setup: bash setup.sh (phase yolov5)
 
 create_recognizer(backend, **kwargs)  ← factory, raise ValueError nếu sai
 ```
@@ -806,52 +802,77 @@ Khi tắt 1 component, hệ thống bỏ qua + log warning. Ví dụ hợp lệ:
 
 ## 13. Deployment
 
-### 13.1 Setup script (`bash setup.sh`)
+### 13.1 Setup script (`bash setup.sh`) — all-in-one
 
-Idempotent. Args:
-- `--skip-yolo` (skip YOLOv5 setup)
-- `--skip-apt` (skip apt install)
+`setup.sh` ở root repo gộp 5 phase trong 1 file (apt + pip + yolov5 + udev + systemd + verify). Idempotent. Service unit + udev wizard inline (không cần file `.service` riêng).
 
-Cài: `python3-opencv`, `tesseract-ocr`, `tesseract-ocr-vie`, `python3-smbus`, `python3-flask`, `python3-yaml`, `python3-pip`, `python3-numpy`, `python3-rpi.gpio`, `python3-gpiozero`, sau đó `pip install --break-system-packages` cho `requirements.txt`, cuối cùng `tools/setup_yolov5_pi5.sh` (torch CPU + yolov5 community wheel).
+**Phase flag**:
+- (mặc định) full setup: chạy phase 1-3 + verify, prompt phase 4 (udev) + phase 5 (systemd)
+- `--minimal` — chỉ phase 1-3 (skip prompt udev/systemd)
+- `--skip-apt` / `--skip-pip` / `--skip-yolo` — skip phase tương ứng
+- `--udev` / `--udev-show` / `--udev-uninstall` — chỉ chạy udev wizard
+- `--systemd` / `--systemd-uninstall` — chỉ chạy systemd
+- `--user <name>` — override user cho systemd (default `$SUDO_USER`)
 
-### 13.2 USB camera port pinning (`tools/setup_camera_udev.sh`)
+**Phase 1 (apt)** — cài: `python3-opencv`, `python3-numpy`, `python3-yaml`, `python3-picamera2`, `python3-smbus`, `python3-gpiozero`, `tesseract-ocr` + `tesseract-ocr-vie`, `libatlas-base-dev`, `libcamera-dev`, `libtesseract-dev`, ...
+
+**Phase 2 (pip)** — `sudo pip install --break-system-packages --timeout 300 --retries 5 -r requirements.txt`. opencv đã skip trong requirements (apt đã cài) → tránh tải wheel 29 MB từ PyPI dễ timeout.
+
+**Phase 3 (yolov5)** — `pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision` + `pip install yolov5>=7.0.13`. Verify model `.pt` files tồn tại.
+
+### 13.2 USB camera port pinning (`setup.sh --udev`)
 
 Interactive 3-mode:
-- **setup** (default): rút tất cả cam → cắm lần lượt từng cam vào cổng USB muốn dùng cho mỗi role → script đọc `KERNELS` path → ghi `/etc/udev/rules.d/99-parking-cameras.rules`
-- `--show`: xem mapping hiện tại
-- `--uninstall`: xóa rule
+- **setup** (`sudo bash setup.sh --udev`): rút tất cả cam → cắm lần lượt từng cam vào cổng USB muốn dùng cho mỗi role → script đọc `KERNELS` path → ghi `/etc/udev/rules.d/99-parking-cameras.rules`
+- `--udev-show`: xem mapping hiện tại (không cần sudo)
+- `--udev-uninstall`: xóa rule
 
 Rule format:
 ```
-SUBSYSTEM=="video4linux", KERNELS=="1-1.4:1.0", SYMLINK+="cam_gate_in"
-SUBSYSTEM=="video4linux", KERNELS=="1-1.3:1.0", SYMLINK+="cam_gate_out"
-SUBSYSTEM=="video4linux", KERNELS=="1-1.2:1.0", SYMLINK+="cam_overview"
+SUBSYSTEM=="video4linux", KERNELS=="1-1.4:1.0", ATTR{index}=="0", SYMLINK+="cam_gate_in"
+SUBSYSTEM=="video4linux", KERNELS=="1-1.3:1.0", ATTR{index}=="0", SYMLINK+="cam_gate_out"
+SUBSYSTEM=="video4linux", KERNELS=="1-1.2:1.0", ATTR{index}=="0", SYMLINK+="cam_overview"
 ```
 
-`KERNELS=="X-Y.Z:I.F"` match đường vật lý của port USB → symlink survival reboot/hotplug. Khi cắm cam vào cổng sai → symlink không xuất hiện → app warn + camera ở pending mode.
+`KERNELS=="X-Y.Z:I.F"` match đường vật lý của port USB → symlink survival reboot/hotplug. `ATTR{index}=="0"` chỉ symlink node frame chính (UVC cam thường tạo 2 node `/dev/video*` per device — node 0 capture, node 1 metadata). Khi cắm cam vào cổng sai → symlink không xuất hiện → app warn + camera ở pending mode (USBCamera retry mỗi 5s).
 
-### 13.3 Auto-start (`tools/install_systemd.sh`)
+### 13.3 Auto-start (`setup.sh --systemd`)
 
-Cài `parking_lot.service`:
+Service unit được render và viết trực tiếp vào `/etc/systemd/system/parking_lot.service` từ heredoc trong `setup.sh::write_service_unit()`:
+
 ```ini
 [Unit]
-Description=PLsm parking lot smart system
-After=network.target
+Description=PLsm - He thong bai do xe thong minh (2-gate)
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple
-User=pi5
-WorkingDirectory=/home/pi5/parking_lot_smart_pi5
+User=<TARGET_USER>
+Group=<TARGET_USER>
+WorkingDirectory=<REPO_DIR>
 ExecStart=/usr/bin/python3 main.py
 Restart=always
 RestartSec=5
+KillSignal=SIGTERM
 TimeoutStopSec=30
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=parking_lot
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=<REPO_DIR>/data <REPO_DIR>/logs
+SupplementaryGroups=gpio video i2c
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-`Restart=always` + `TimeoutStopSec=30` đảm bảo crash recovery + đủ thời gian cleanup hardware. Gỡ: `sudo bash tools/install_systemd.sh --uninstall`.
+`Restart=always` + `TimeoutStopSec=30` đảm bảo crash recovery + đủ thời gian cleanup hardware. `SupplementaryGroups=gpio video i2c` cấp quyền truy cập `/dev/gpiomem`, `/dev/video*`, `/dev/i2c-*` mà không cần root. Gỡ: `sudo bash setup.sh --systemd-uninstall`.
+
+> **Lưu ý**: `ExecStart` dùng `/usr/bin/python3` (system Python). Nếu có venv local từ máy dev (vd `venv/bin/python3`), service sẽ KHÔNG dùng — phải cài `torch` + `yolov5` vào system Python qua `setup.sh` phase yolov5.
 
 ### 13.4 Bảo mật
 
@@ -1106,6 +1127,6 @@ drag vertex ──save────►  validate JSON
 | Auto-cleanup logic | `database/retention.py` |
 | Synthetic dataset | `tools/generate_synthetic_parking_data.py` |
 | Training CNN | `tools/train_parking_classifier.py` |
-| udev camera mapping | `tools/setup_camera_udev.sh` |
-| systemd unit | `parking_lot.service` + `tools/install_systemd.sh` |
+| udev camera mapping | `setup.sh --udev` (phase `phase_udev` trong setup.sh) |
+| systemd unit | `setup.sh --systemd` (heredoc trong `write_service_unit()` — không có `.service` file riêng) |
 | Per-module guidelines | `modules/<name>/CLAUDE.md` |

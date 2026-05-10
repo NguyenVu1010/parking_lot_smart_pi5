@@ -23,6 +23,28 @@ from modules.servo_controller import BarrierServo
 logger = logging.getLogger(__name__)
 
 
+class _NullIR:
+    """Stub IR sensor — never triggers (khi ir_pin=null trong config)."""
+    def __init__(self): self._available = False
+    def when_triggered(self, cb): pass
+    def is_triggered(self): return False
+    def is_obstacle(self): return False
+    def is_available(self): return False
+    def cleanup(self): pass
+    def close(self): pass
+
+
+class _NullLED:
+    """Stub status LED — no-op (khi red/green_led_pin=null)."""
+    def show_closed(self): pass
+    def show_open(self): pass
+    def show_warning(self): pass
+    def all_off(self): pass
+    def off(self): pass
+    def cleanup(self): pass
+    def close(self): pass
+
+
 class GateCluster(BaseGateCluster):
     """Cum cong hoan chinh: servo + IR + 2 LED.
 
@@ -79,11 +101,11 @@ class GateCluster(BaseGateCluster):
     ) -> None:
         super().__init__(name)
 
-        # Validate pins unique
-        pins = {servo_pin, ir_pin, red_led_pin, green_led_pin}
-        if len(pins) != 4:
+        # Validate pins unique (chi check active pins, bo qua None/0)
+        active = [p for p in (servo_pin, ir_pin, red_led_pin, green_led_pin) if p]
+        if len(active) != len(set(active)):
             raise ValueError(
-                f"GateCluster[{name}] pins phai khac nhau: "
+                f"GateCluster[{name}] active pins phai khac nhau: "
                 f"servo={servo_pin} ir={ir_pin} "
                 f"red={red_led_pin} green={green_led_pin}")
 
@@ -107,18 +129,31 @@ class GateCluster(BaseGateCluster):
         self._led = None
 
         try:
+            # Auto-extend servo range neu open/close vuot ngoai default [0, 180]
+            servo_min = min(0, open_angle, close_angle)
+            servo_max = max(180, open_angle, close_angle)
             self._servo = BarrierServo(
                 name=name, pin=servo_pin,
                 open_angle=open_angle, close_angle=close_angle,
                 hold_time=0,   # Disable BarrierServo's timer; we manage our own
+                min_angle=servo_min,
+                max_angle=servo_max,
             )
-            self._ir = IRSensor(
-                pin=ir_pin, invert=ir_invert,
-                bounce_time=ir_bounce_time,
-            )
-            self._led = StatusLED(
-                red_pin=red_led_pin, green_pin=green_led_pin,
-            )
+            if ir_pin:
+                self._ir = IRSensor(
+                    pin=ir_pin, invert=ir_invert,
+                    bounce_time=ir_bounce_time,
+                )
+            else:
+                self._ir = _NullIR()
+                logger.info("GateCluster[%s]: IR sensor DISABLED (pin=null)", name)
+            if red_led_pin and green_led_pin:
+                self._led = StatusLED(
+                    red_pin=red_led_pin, green_pin=green_led_pin,
+                )
+            else:
+                self._led = _NullLED()
+                logger.info("GateCluster[%s]: status LED DISABLED", name)
         except Exception as e:
             logger.error("GateCluster[%s] init failed: %s - roll back", name, e)
             self._safe_cleanup_components()
@@ -129,14 +164,17 @@ class GateCluster(BaseGateCluster):
 
         # Initial state: closed
         try:
-            self._servo.set_angle(close_angle)
+            self._servo.set_angle_ramp(close_angle)
+            self._schedule_detach()
         except Exception as e:
             logger.debug("GateCluster[%s] initial servo: %s", name, e)
         self._led.show_closed()
         self._state = STATE_CLOSED
         logger.info(
-            "GateCluster[%s] init: servo=%d ir=%d red=%d green=%d hold=%ds",
-            name, servo_pin, ir_pin, red_led_pin, green_led_pin, hold_time)
+            "GateCluster[%s] init: servo=%d ir=%s red=%s green=%s hold=%ds",
+            name, servo_pin,
+            ir_pin or "OFF", red_led_pin or "OFF", green_led_pin or "OFF",
+            hold_time)
 
     def _safe_cleanup_components(self) -> None:
         """Cleanup tung component, nuot exception."""
@@ -178,6 +216,19 @@ class GateCluster(BaseGateCluster):
 
     # ----- Public API -----
 
+    def _schedule_detach(self, delay_s: float = 0.7) -> None:
+        """Sau delay_s giay, tat PWM (detach) de tranh jitter khi software PWM.
+
+        Servo duoc giu o vi tri boi co khi (gear) cua chinh no.
+        Re-attach tu dong khi set_angle() lan sau.
+        """
+        def _do_detach():
+            try:
+                self._servo.detach()
+            except Exception:
+                pass
+        threading.Timer(delay_s, _do_detach).start()
+
     def open(self) -> bool:
         """Mo barrier + bat LED xanh + start auto-close timer."""
         if self._closed_flag:
@@ -189,7 +240,8 @@ class GateCluster(BaseGateCluster):
             with self._timer_lock:
                 self._cancel_timer_unlocked()
             try:
-                self._servo.set_angle(self.open_angle)
+                self._servo.set_angle_ramp(self.open_angle)
+                self._schedule_detach()
             except Exception as e:
                 logger.warning("GateCluster[%s] servo open failed: %s",
                                self.name, e)
@@ -228,7 +280,8 @@ class GateCluster(BaseGateCluster):
             with self._timer_lock:
                 self._cancel_timer_unlocked()
             try:
-                self._servo.set_angle(self.close_angle)
+                self._servo.set_angle_ramp(self.close_angle)
+                self._schedule_detach()
             except Exception as e:
                 logger.warning("GateCluster[%s] servo close failed: %s",
                                self.name, e)

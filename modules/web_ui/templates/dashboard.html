@@ -47,6 +47,7 @@
     <button class="tab-btn" data-tab="logs">Lich su</button>
     <button class="tab-btn" data-tab="vehicles">Whitelist</button>
     <button class="tab-btn" data-tab="map">Map editor</button>
+    <button class="tab-btn" data-tab="training">Training data</button>
     <button class="tab-btn" data-tab="settings">Settings &amp; Store</button>
 </nav>
 
@@ -69,8 +70,9 @@
 
     <section class="panel cameras-overview">
         <h2>Camera toan canh</h2>
-        <div class="camera-box">
+        <div class="camera-box cam-overview-wrap">
             <img id="cam-overview" alt="Camera toan canh: chua kha dung">
+            <canvas id="cam-overview-overlay"></canvas>
         </div>
     </section>
 
@@ -161,7 +163,7 @@
         </div>
         <div id="map-canvas-wrap" class="map-canvas-wrap">
             <img id="map-snapshot-img" class="map-snapshot-img" alt="">
-            <svg id="map-overlay" class="map-overlay" preserveAspectRatio="none"></svg>
+            <svg id="map-overlay" class="map-overlay" preserveAspectRatio="xMidYMid meet"></svg>
             <div id="map-empty-msg" class="map-empty-msg">Bam <strong>Chup snapshot</strong> de bat dau</div>
         </div>
         <div class="map-spots-table">
@@ -220,11 +222,56 @@
         <div id="clear-result" class="clear-result"></div>
     </section>
 
+    <section class="panel lcd-panel">
+        <h2>LCD - Dong 1 (text tu do)</h2>
+        <div class="lcd-form">
+            <input type="text" id="lcd-text-input" maxlength="16" placeholder="Nhap text (max 16 ky tu)">
+            <button class="btn" data-action="lcd-set">Cap nhat LCD</button>
+            <span id="lcd-status" class="lcd-status"></span>
+        </div>
+        <p class="training-help">Dong 2 cua LCD tu hien thi <em>Xe:X Cho:Y</em> tu CNN cam overview.</p>
+    </section>
+
     <section class="panel store-retention">
         <h2>Auto retention scheduler
             <button class="btn-scan" data-action="run-retention" title="Chay scheduler 1 lan ngay">Run now</button>
         </h2>
         <div id="retention-info"></div>
+    </section>
+</div>
+
+<!-- TAB: TRAINING DATA -->
+<div class="tab-pane" id="tab-training">
+    <section class="panel training-panel">
+        <h2>Training data
+            <span class="actions">
+                <span id="training-counters" class="counter-pills">
+                    <span class="pill pill-empty">Empty: 0</span>
+                    <span class="pill pill-occupied">Occupied: 0</span>
+                    <span class="pill pill-queue">Queue: 0</span>
+                </span>
+                <button class="btn" data-action="training-capture">Capture snapshot</button>
+                <button class="btn-clear" data-action="training-clear" data-target="_unlabeled" title="Xoa tat ca crop chua label">Clear queue</button>
+            </span>
+        </h2>
+        <p class="training-help">
+            Bam <em>Capture snapshot</em> de chup 1 frame tu cam_overview va crop 10 spot.
+            Voi card duoc chon: <strong>E</strong> = empty, <strong>O</strong> = occupied, <strong>S</strong> = skip.
+            <strong>Space</strong> = capture moi. Phim <strong>1-9, 0</strong> = chon card.
+        </p>
+        <div id="training-grid" class="training-grid"></div>
+    </section>
+
+    <section class="panel training-labeled-panel">
+        <h2>Da label - Empty <span class="actions"><span class="counter-pills"><span class="pill pill-empty" id="labeled-empty-count">0</span></span><button class="btn-clear" data-action="training-clear" data-target="empty" title="Xoa tat ca anh empty">Clear empty</button></span></h2>
+        <p class="training-help">Click anh de XOA. Anh xau/sai label nen xoa de khong nhieu training.</p>
+        <div id="labeled-empty-grid" class="labeled-grid"></div>
+    </section>
+
+    <section class="panel training-labeled-panel">
+        <h2>Da label - Occupied <span class="actions"><span class="counter-pills"><span class="pill pill-occupied" id="labeled-occupied-count">0</span></span><button class="btn-clear" data-action="training-clear" data-target="occupied" title="Xoa tat ca anh occupied">Clear occupied</button></span></h2>
+        <p class="training-help">Click anh de XOA.</p>
+        <div id="labeled-occupied-grid" class="labeled-grid"></div>
     </section>
 </div>
 

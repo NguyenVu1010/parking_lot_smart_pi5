@@ -15,30 +15,26 @@ cameras:
   gate_in:
     enabled: true
     device_id: /dev/cam_gate_in    # udev symlink, fixed cong USB vat ly cua Pi5
-    resolution: [1280, 720]
+    resolution: [640, 480]         # giam tu 1280x720 de tiet kiem dong (~400mA/cam)
   gate_out:
     enabled: true
     device_id: /dev/cam_gate_out
-    resolution: [1280, 720]
+    resolution: [640, 480]         # giam tu 1280x720
   overview:
-    # DEV LAPTOP TEMP: dung webcam ngoai de test Map editor
-    # Khi deploy len Pi5: doi lai `enabled: false` + `/dev/cam_overview`
     enabled: true
-    device_id: /dev/video2         # laptop USB webcam (DEV ONLY - kiem tra v4l2-ctl --list-devices)
+    device_id: /dev/cam_overview   # udev symlink, fixed cong USB vat ly cua Pi5
     resolution: [640, 480]
-  # ----- HET DEV LAPTOP TEMP -----
-
 # 2 cum cong - moi cum tu quan ly servo + IR + 2 LED.
 # IR trigger -> handler scan plate -> check mode -> cluster.open() (auto-close hold_time).
 gates:
   gate_in:
     enabled: true
     servo_pin: 18          # BCM 18 (BOARD pin 12, hardware PWM0)
-    ir_pin: 17             # BCM 17 (BOARD pin 11) - FC-51 OUT
-    red_led_pin: 22        # BCM 22 (BOARD pin 15) - LED do (closed)
-    green_led_pin: 23      # BCM 23 (BOARD pin 16) - LED xanh (open)
+    ir_pin: null           # DISABLED (cảm biến IR đã gỡ)
+    red_led_pin: null      # DISABLED (LED đã gỡ)
+    green_led_pin: null    # DISABLED
     open_angle: -90        # gate_in: close=0, open=-90 (goc am - per memory)
-    close_angle: 0
+    close_angle: 10
     hold_time: 5           # giay giu mo, sau do auto close
     ir_invert: false       # FC-51 default
     ir_bounce_time: 0.02
@@ -48,11 +44,11 @@ gates:
   gate_out:
     enabled: true
     servo_pin: 12          # BCM 12 (BOARD pin 32, PWM0 alt)
-    ir_pin: 16             # BCM 16 (BOARD pin 36)
-    red_led_pin: 20        # BCM 20 (BOARD pin 38)
-    green_led_pin: 21      # BCM 21 (BOARD pin 40)
-    open_angle: 90
-    close_angle: 0
+    ir_pin: null           # DISABLED             # BCM 16 (BOARD pin 36)
+    red_led_pin: null      # DISABLED        # BCM 20 (BOARD pin 38)
+    green_led_pin: null    # DISABLED      # BCM 21 (BOARD pin 40)
+    open_angle: 0
+    close_angle: 90
     hold_time: 5
     ir_invert: false
     ir_bounce_time: 0.02
@@ -85,7 +81,7 @@ detection:
   cnn_model: "data/models/parking_classifier.pt"
   cnn_confidence: 0.5            # only for backend=cnn: P(occupied) > N -> OCCUPIED
   cnn_image_size: 64
-  check_interval: 2              # giay - chu ky ParkingPipeline check overview cam
+  check_interval: 5              # giay - chu ky ParkingPipeline check overview cam (tang tu 2s de giam CPU)
 
 recognition:
   backend: "yolov5"        # "tesseract" | "onnx" | "yolov5" (default)
@@ -101,6 +97,21 @@ retention:
   enabled: true
   keep_days: 30
   interval_hours: 24
+
+
+lcd:
+  enabled: true
+  bus: 1                   # I2C-1 default tren Pi5 (BOARD pin 3, 5)
+  address: 0x27            # PCF8574 default; doi 0x3F neu i2cdetect bao khac
+  cols: 16
+  rows: 2
+  default_line1: "PLsm"    # text mac dinh dong 1; doi tren Web UI Settings
+
+vision_trigger:
+  enabled: false
+  sustain_s: 0.5         # giay plate phai duoc thay lien tuc -> trigger
+  sample_fps: 1          # frame per second sample (3 = ~333ms/frame, 33% CPU/cam)
+  cooldown_s: 3.0        # giay sau trigger khong detect lai
 
 web:
   enabled: true

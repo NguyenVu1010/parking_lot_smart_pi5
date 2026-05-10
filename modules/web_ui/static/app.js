@@ -53,7 +53,12 @@
 
         setText("#free-count", data.free_spots);
         setText("#total-count", data.total_spots);
-        setText("#active-count", data.active_vehicles);
+        // "Xe trong bai" = so xe THUC TE tren cam overview (= total - free), KHONG phai
+        // active_vehicles (DB log entries cumulative IN-OUT, co the lech thuc te).
+        const occupiedFromCam = (data.total_spots != null && data.free_spots != null)
+            ? Math.max(0, data.total_spots - data.free_spots)
+            : data.active_vehicles;
+        setText("#active-count", occupiedFromCam);
 
         const label = $("#mode-label");
         if (label) {
@@ -404,6 +409,7 @@
             const el = document.getElementById("spot-" + s.id);
             if (el) el.className = "spot " + (s.is_occupied === "1" ? "occupied" : "free");
         }
+        OverviewOverlay.updateSpots(spots);
     }
 
     async function fetchLog() {
@@ -527,6 +533,13 @@
         else if (name === "vehicles") fetchVehicles();
         else if (name === "settings") fetchStoreStatus();
         else if (name === "map") MapEditor.onTabActive();
+        else if (name === "training") TrainingLabel.onTabActive();
+        else if (name === "settings") {
+            api("/api/lcd/text").then(r => {
+                const inp = $("#lcd-text-input");
+                if (inp && r.data && r.data.text != null) inp.value = r.data.text;
+            });
+        }
     }
 
     function toggleDetect() {
@@ -646,6 +659,25 @@
             case "clear-store":         clearStore(); break;
             case "run-retention":       runRetentionNow(); break;
             case "remove-vehicle":      removeVehicle(btn.dataset.plate); break;
+            case "training-capture":    TrainingLabel.captureSnapshot(); break;
+            case "lcd-set": {
+                const inp = $("#lcd-text-input");
+                const status = $("#lcd-status");
+                const text = inp ? inp.value : "";
+                api("/api/lcd/text", {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({text}),
+                }).then(r => {
+                    if (status) {
+                        if (r.data && r.data.success) status.textContent = "OK: \"" + r.data.text + "\"";
+                        else status.textContent = "Loi: " + (r.data && r.data.error || "unknown");
+                    }
+                });
+                break;
+            }
+            case "training-clear":      TrainingLabel.clearTarget(btn.dataset.target); break;
+            case "training-set":        TrainingLabel.labelByIdx(parseInt(btn.dataset.idx, 10), btn.dataset.label); break;
             case "map-snapshot":        MapEditor.takeSnapshot(); break;
             case "map-reload":          MapEditor.reload(); break;
             case "map-save":            MapEditor.save(); break;
@@ -663,6 +695,289 @@
     window.__plsm_api = api;
     window.__plsm_$ = $;
     window.__plsm_$$ = $$;
+
+    // ===== Training data labeler =====
+    const TrainingLabel = (() => {
+        const tlState = { items: [], emptyCount: 0, occupiedCount: 0, selected: 0 };
+
+        async function refresh() {
+            const [q, e, o] = await Promise.all([
+                api("/api/training/queue"),
+                api("/api/training/list?label=empty"),
+                api("/api/training/list?label=occupied"),
+            ]);
+            if (q.data) {
+                tlState.items = q.data.items || [];
+                tlState.emptyCount = q.data.empty_count || 0;
+                tlState.occupiedCount = q.data.occupied_count || 0;
+                if (tlState.selected >= tlState.items.length) tlState.selected = Math.max(0, tlState.items.length - 1);
+            }
+            tlState.labeledEmpty = (e.data && e.data.files) || [];
+            tlState.labeledOccupied = (o.data && o.data.files) || [];
+            render();
+            renderLabeled();
+        }
+
+        function renderLabeled() {
+            for (const [label, items] of [["empty", tlState.labeledEmpty || []], ["occupied", tlState.labeledOccupied || []]]) {
+                const grid = $(`#labeled-${label}-grid`);
+                const counter = $(`#labeled-${label}-count`);
+                if (counter) counter.textContent = String(items.length);
+                if (!grid) continue;
+                clearChildren(grid);
+                if (items.length === 0) {
+                    const d = document.createElement("div");
+                    d.className = "training-empty";
+                    d.textContent = `Chua co anh "${label}".`;
+                    grid.appendChild(d);
+                    continue;
+                }
+                for (const it of items) {
+                    const card = document.createElement("div");
+                    card.className = "labeled-card";
+                    card.title = `${it.spot_label} - click de XOA`;
+                    card.innerHTML =
+                        `<img src="/api/training/image/${encodeURIComponent(it.filename)}" alt="${it.spot_label}">` +
+                        `<div class="labeled-card-label">${it.spot_label}</div>` +
+                        `<div class="labeled-card-x">x</div>`;
+                    card.addEventListener("click", async () => {
+                        if (!confirm(`Xoa anh ${it.spot_label} (${it.filename})?`)) return;
+                        const r = await api("/api/training/delete", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ filename: it.filename, label }),
+                        });
+                        if (r.data && r.data.success) {
+                            await refresh();
+                        } else {
+                            alert("Xoa fail: " + ((r.data && r.data.error) || "unknown"));
+                        }
+                    });
+                    grid.appendChild(card);
+                }
+            }
+        }
+
+        function render() {
+            const grid = $("#training-grid");
+            if (!grid) return;
+            const counters = $("#training-counters");
+            if (counters) {
+                counters.innerHTML =
+                    `<span class="pill pill-empty">Empty: ${tlState.emptyCount}</span>` +
+                    `<span class="pill pill-occupied">Occupied: ${tlState.occupiedCount}</span>` +
+                    `<span class="pill pill-queue">Queue: ${tlState.items.length}</span>`;
+            }
+            clearChildren(grid);
+            if (tlState.items.length === 0) {
+                const d = document.createElement("div");
+                d.className = "training-empty";
+                d.innerHTML = "Khong co crop trong queue. Bam <em>Capture snapshot</em>.";
+                grid.appendChild(d);
+                return;
+            }
+            for (let i = 0; i < tlState.items.length; i++) {
+                const it = tlState.items[i];
+                const card = document.createElement("div");
+                card.className = "training-card" + (i === tlState.selected ? " selected" : "");
+                card.dataset.index = String(i);
+                card.innerHTML =
+                    `<img src="/api/training/image/${encodeURIComponent(it.filename)}" alt="${it.spot_label}">` +
+                    `<div class="training-card-label">${it.spot_label}</div>` +
+                    `<div class="training-card-actions">` +
+                        `<button class="btn-empty" data-action="training-set" data-label="empty" data-idx="${i}">E</button>` +
+                        `<button class="btn-occupied" data-action="training-set" data-label="occupied" data-idx="${i}">O</button>` +
+                        `<button class="btn-skip" data-action="training-set" data-label="skip" data-idx="${i}">S</button>` +
+                    `</div>` +
+                    `<div class="training-card-key">${i < 9 ? i + 1 : 0}</div>`;
+                card.addEventListener("click", (e) => {
+                    if (e.target.tagName === "BUTTON") return;
+                    tlState.selected = i; render();
+                });
+                grid.appendChild(card);
+            }
+        }
+
+        async function captureSnapshot() {
+            const r = await api("/api/training/capture", { method: "POST" });
+            if (!r.data || !r.data.success) {
+                alert("Capture fail: " + ((r.data && r.data.error) || r.err || "unknown"));
+                return;
+            }
+            await refresh();
+        }
+
+        async function labelByIdx(idx, label) {
+            if (idx < 0 || idx >= tlState.items.length) return;
+            const item = tlState.items[idx];
+            const r = await api("/api/training/label", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ filename: item.filename, label }),
+            });
+            if (!r.data || !r.data.success) {
+                console.warn("label fail", r);
+                return;
+            }
+            tlState.items.splice(idx, 1);
+            if (label === "empty") tlState.emptyCount++;
+            if (label === "occupied") tlState.occupiedCount++;
+            if (tlState.selected >= tlState.items.length) tlState.selected = Math.max(0, tlState.items.length - 1);
+            render();
+        }
+
+        async function labelSelected(label) { await labelByIdx(tlState.selected, label); }
+
+        function isActive() {
+            const t = document.getElementById("tab-training");
+            return t && t.classList.contains("active");
+        }
+
+        function onKey(e) {
+            if (!isActive()) return;
+            if (e.target.matches("input,textarea,select")) return;
+            const k = e.key;
+            if (k === "e" || k === "E") { e.preventDefault(); labelSelected("empty"); }
+            else if (k === "o" || k === "O") { e.preventDefault(); labelSelected("occupied"); }
+            else if (k === "s" || k === "S") { e.preventDefault(); labelSelected("skip"); }
+            else if (k === " ") { e.preventDefault(); captureSnapshot(); }
+            else if (/^[0-9]$/.test(k)) {
+                const n = k === "0" ? 9 : parseInt(k, 10) - 1;
+                if (n < tlState.items.length) { tlState.selected = n; render(); }
+            }
+        }
+
+        function init() { document.addEventListener("keydown", onKey); }
+        function onTabActive() { refresh(); }
+
+        async function clearTarget(target) {
+            const labels = { "_unlabeled": "queue (chua label)", "empty": "empty", "occupied": "occupied" };
+            const lbl = labels[target] || target;
+            if (!confirm(`Xoa SACH tat ca anh trong ${lbl}? Khong the hoan tac.`)) return;
+            const r = await api("/api/training/clear", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ target }),
+            });
+            if (r.data && r.data.success) {
+                await refresh();
+            } else {
+                alert("Clear fail: " + ((r.data && r.data.error) || "unknown"));
+            }
+        }
+
+        return { init, onTabActive, captureSnapshot, labelByIdx, clearTarget };
+    })();
+    window.__plsm_training = TrainingLabel;
+
+    // ===== Overview cam ROI overlay (red=occupied, green=free) =====
+    const OverviewOverlay = (() => {
+        let parkingMap = null;
+        let lastSpots = null;
+        let canvas = null, ctx = null, img = null, raf = null;
+
+        async function loadMap() {
+            try {
+                const r = await fetch("/api/parking-map");
+                if (!r.ok) return;
+                const d = await r.json();
+                if (d && d.spots) { parkingMap = d; scheduleDraw(); }
+            } catch (e) {}
+        }
+
+        function updateSpots(spots) { lastSpots = spots; scheduleDraw(); }
+
+        function scheduleDraw() {
+            if (raf) cancelAnimationFrame(raf);
+            raf = requestAnimationFrame(draw);
+        }
+
+        function ensure() {
+            if (!canvas) canvas = document.getElementById("cam-overview-overlay");
+            if (!ctx && canvas) ctx = canvas.getContext("2d");
+            if (!img) img = document.getElementById("cam-overview");
+        }
+
+        function draw() {
+            ensure();
+            if (!canvas || !ctx || !img || !parkingMap || !parkingMap.spots) return;
+            const rect = img.getBoundingClientRect();
+            const w = Math.round(rect.width), h = Math.round(rect.height);
+            if (w === 0 || h === 0) return;
+            const dpr = window.devicePixelRatio || 1;
+            if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+                canvas.width = w * dpr; canvas.height = h * dpr;
+                canvas.style.width = w + "px"; canvas.style.height = h + "px";
+            }
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, w, h);
+
+            const fw = img.naturalWidth || 640, fh = img.naturalHeight || 480;
+            // IMG dung object-fit: contain trong container co aspect khac (16:9 vs 4:3),
+            // nen image hien thi letterbox trong element. Tinh display area thuc te
+            // de polygon align voi pixel image, KHONG stretch theo container.
+            const frameAspect = fw / fh;
+            const elementAspect = w / h;
+            let displayW, displayH, offsetX, offsetY;
+            if (frameAspect > elementAspect) {
+                // Frame wider -> letterbox top/bottom
+                displayW = w;
+                displayH = w / frameAspect;
+                offsetX = 0;
+                offsetY = (h - displayH) / 2;
+            } else {
+                // Frame taller (hoac vuong) -> letterbox left/right (case 4:3 trong 16:9)
+                displayH = h;
+                displayW = h * frameAspect;
+                offsetX = (w - displayW) / 2;
+                offsetY = 0;
+            }
+            const sx = displayW / fw, sy = displayH / fh;
+
+            const occ = {};
+            if (lastSpots) for (const s of lastSpots)
+                occ[String(s.id)] = (s.is_occupied === "1" || s.is_occupied === 1 || s.is_occupied === true);
+
+            for (const sp of parkingMap.spots) {
+                const poly = sp.polygon || [[sp.x1, sp.y1], [sp.x2, sp.y1], [sp.x2, sp.y2], [sp.x1, sp.y2]];
+                if (!poly || poly.length < 3) continue;
+                const isOcc = occ[String(sp.id)] === true;
+                ctx.beginPath();
+                for (let i = 0; i < poly.length; i++) {
+                    const px = offsetX + poly[i][0] * sx;
+                    const py = offsetY + poly[i][1] * sy;
+                    i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+                }
+                ctx.closePath();
+                ctx.fillStyle = isOcc ? "rgba(220,60,60,0.28)" : "rgba(60,200,90,0.28)";
+                ctx.fill();
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = isOcc ? "#dc3c3c" : "#3cc85a";
+                ctx.stroke();
+
+                let cx = 0, cy = 0;
+                for (const p of poly) { cx += p[0]; cy += p[1]; }
+                cx = offsetX + (cx / poly.length) * sx;
+                cy = offsetY + (cy / poly.length) * sy;
+                ctx.font = "bold 13px sans-serif";
+                ctx.textAlign = "center"; ctx.textBaseline = "middle";
+                ctx.lineWidth = 3; ctx.strokeStyle = "rgba(0,0,0,0.75)";
+                ctx.strokeText(sp.label, cx, cy);
+                ctx.fillStyle = "#fff";
+                ctx.fillText(sp.label, cx, cy);
+            }
+        }
+
+        function init() {
+            ensure();
+            if (img) img.addEventListener("load", scheduleDraw);
+            window.addEventListener("resize", scheduleDraw);
+            loadMap();
+        }
+
+        return { init, loadMap, updateSpots, redraw: scheduleDraw };
+    })();
+    window.__plsm_overview_overlay = OverviewOverlay;
 
     // ===== Polling =====
     function startPolling() {
@@ -702,6 +1017,8 @@
     // ===== Init =====
     function init() {
         document.addEventListener("click", onClick);
+        OverviewOverlay.init();
+        TrainingLabel.init();
         document.addEventListener("submit", (e) => {
             if (e.target.id === "add-form") addVehicle(e);
         });
@@ -732,7 +1049,7 @@
  *
  * Schema spot: {id, label, polygon: [[x,y], ...] (>=3 dinh), x1,y1,x2,y2 (bbox auto)}.
  * Toa do polygon = "image space" (kich thuoc frame goc, vd 1280x720). SVG overlay
- * dat viewBox = image size + preserveAspectRatio="none" -> scale tu dong, khong
+ * dat viewBox = image size + preserveAspectRatio="xMidYMid meet" -> match
  * can math toImg/toDisplay rieng.
  *
  * 2 mode:

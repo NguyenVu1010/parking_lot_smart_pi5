@@ -324,7 +324,9 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
 ProtectHome=read-only
-ReadWritePaths=$REPO_DIR/data $REPO_DIR/logs
+ReadWritePaths=$REPO_DIR
+# Pi 5 RP1 chip: lgpio backend (RPi.GPIO khong support Pi 5)
+Environment=GPIOZERO_PIN_FACTORY=lgpio
 
 # Cho phep truy cap GPIO + camera + I2C.
 SupplementaryGroups=gpio video i2c

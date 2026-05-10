@@ -29,7 +29,7 @@ from typing import Optional
 import cv2
 import numpy as np
 
-from modules.parking_detector.base import BaseParkingDetector
+from modules.parking_detector.base import BaseParkingDetector, extract_polygon_roi
 from modules.parking_detector.edge_detector import EdgeParkingDetector
 
 logger = logging.getLogger(__name__)
@@ -176,40 +176,15 @@ class CNNParkingDetector(BaseParkingDetector):
 
     def _extract_roi(self, frame_bgr: np.ndarray, polygon: list,
                      out_size: int) -> Optional[np.ndarray]:
-        """Crop polygon ROI -> apply mask -> resize -> RGB (np.ndarray HxWx3 uint8).
+        """Crop polygon ROI -> apply mask -> resize -> RGB.
 
-        Return None neu ROI rong (out-of-frame).
+        Delegates to extract_polygon_roi() helper (shared with training capture)
+        + BGR->RGB conversion. Return None neu ROI rong (out-of-frame).
         """
-        h, w = frame_bgr.shape[:2]
-        xs = [p[0] for p in polygon]
-        ys = [p[1] for p in polygon]
-        x1 = max(0, min(min(xs), w))
-        y1 = max(0, min(min(ys), h))
-        x2 = max(x1 + 1, min(max(xs), w))
-        y2 = max(y1 + 1, min(max(ys), h))
-
-        roi = frame_bgr[y1:y2, x1:x2]
-        if roi.size == 0:
+        bgr = extract_polygon_roi(frame_bgr, polygon, out_size)
+        if bgr is None:
             return None
-
-        # Mask polygon trong roi space
-        poly_local = np.array(
-            [[max(0, min(p[0] - x1, x2 - x1 - 1)),
-              max(0, min(p[1] - y1, y2 - y1 - 1))]
-             for p in polygon], dtype=np.int32)
-        mask = np.zeros(roi.shape[:2], dtype=np.uint8)
-        cv2.fillPoly(mask, [poly_local], 255)
-        # Tinh mean color cua phan trong polygon de fill ngoai polygon
-        # (tranh model bias hoc tu vung den)
-        mean_inside = cv2.mean(roi, mask=mask)[:3]
-        masked = roi.copy()
-        masked[mask == 0] = mean_inside
-
-        # Resize + BGR->RGB
-        resized = cv2.resize(masked, (out_size, out_size),
-                             interpolation=cv2.INTER_AREA)
-        rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
-        return rgb
+        return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
     def _preprocess_batch(self, rgb_list: list[np.ndarray]):
         """List[HxWx3 uint8] -> torch.Tensor [N, 3, H, W] normalised."""

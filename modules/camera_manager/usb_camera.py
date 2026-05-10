@@ -77,8 +77,14 @@ class USBCamera(BaseCamera):
                     self._device_id,
                 )
                 return False
+            # Latency optimization:
+            # 1. Buffer 1 frame -> luon doc latest, khong stale
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            # 2. MJPG fourcc -> camera tu encode JPEG, Pi5 chi decode (giam CPU)
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.resolution[0])
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.resolution[1])
+            cap.set(cv2.CAP_PROP_FPS, 30)
             with self._lock:
                 # Release cap cu neu co
                 if self._cap is not None:

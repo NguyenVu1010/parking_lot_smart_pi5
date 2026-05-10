@@ -374,6 +374,17 @@ header h1 { font-size: 1.2rem; font-weight: 600; }
     object-fit: contain;
 }
 
+/* ROI overlay: canvas absolute on top of img */
+.cameras-overview .camera-box.cam-overview-wrap { position: relative; }
+#cam-overview-overlay {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    border-radius: 6px;
+}
+
 /* ===== Parking Spots ===== */
 .spots-grid {
     display: grid;
@@ -818,4 +829,148 @@ td.dim { color: var(--text-dim); font-size: 0.78rem; }
     .ir-dot.live { animation: none; }
     .spinner { animation-duration: 1.4s; }
     * { transition: none !important; }
+}
+
+/* ===== Training data tab ===== */
+.training-help { color: #aaa; font-size: 14px; margin: 8px 0 14px; line-height: 1.5; }
+.training-help strong { color: #fff; }
+.training-empty { padding: 50px; text-align: center; color: #888; font-size: 14px; }
+
+.counter-pills { display: inline-flex; gap: 6px; margin-right: 10px; }
+.counter-pills .pill {
+    padding: 4px 10px;
+    border-radius: 12px;
+    font-size: 13px;
+    font-weight: 600;
+}
+.pill-empty    { background: rgba(60, 200, 90, 0.20); color: #3cc85a; }
+.pill-occupied { background: rgba(220, 60, 60, 0.20); color: #dc3c3c; }
+.pill-queue    { background: rgba(74, 144, 226, 0.20); color: #4a90e2; }
+
+.training-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 12px;
+    padding: 12px 0;
+}
+@media (max-width: 800px) { .training-grid { grid-template-columns: repeat(3, 1fr); } }
+
+.training-card {
+    border: 2px solid #444;
+    border-radius: 6px;
+    padding: 8px;
+    background: #1a1a1a;
+    text-align: center;
+    cursor: pointer;
+    position: relative;
+    transition: border-color 0.15s;
+}
+.training-card:hover { border-color: #888; }
+.training-card.selected {
+    border-color: #4a90e2;
+    box-shadow: 0 0 0 2px rgba(74, 144, 226, 0.4);
+}
+.training-card img {
+    width: 100%;
+    aspect-ratio: 1;
+    object-fit: cover;
+    border-radius: 4px;
+    image-rendering: pixelated;
+    background: #000;
+}
+.training-card-label {
+    font-weight: 700;
+    font-size: 15px;
+    padding: 6px 0 4px;
+    color: #fff;
+}
+.training-card-actions { display: flex; gap: 4px; }
+.training-card-actions button {
+    flex: 1;
+    font-size: 12px;
+    padding: 5px 0;
+    border: none;
+    border-radius: 3px;
+    cursor: pointer;
+    color: #fff;
+    font-weight: 600;
+}
+.btn-empty    { background: rgba(60, 200, 90, 0.65); }
+.btn-empty:hover    { background: #3cc85a; }
+.btn-occupied { background: rgba(220, 60, 60, 0.65); }
+.btn-occupied:hover { background: #dc3c3c; }
+.btn-skip     { background: #555; }
+.btn-skip:hover     { background: #777; }
+
+.training-card-key {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    background: rgba(0, 0, 0, 0.7);
+    color: #fff;
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 3px;
+    font-weight: 600;
+}
+
+
+/* ===== Labeled data browser (Training tab) ===== */
+.training-labeled-panel { margin-top: 16px; }
+.labeled-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+    gap: 6px;
+    padding: 8px 0;
+}
+.labeled-card {
+    position: relative;
+    border: 1px solid #444;
+    border-radius: 4px;
+    overflow: hidden;
+    cursor: pointer;
+    background: #1a1a1a;
+    transition: border-color 0.15s, transform 0.15s;
+}
+.labeled-card:hover {
+    border-color: #dc3c3c;
+    transform: scale(1.05);
+    z-index: 5;
+}
+.labeled-card img {
+    width: 100%;
+    aspect-ratio: 1;
+    object-fit: cover;
+    display: block;
+    image-rendering: pixelated;
+}
+.labeled-card-label {
+    position: absolute;
+    bottom: 2px;
+    left: 2px;
+    background: rgba(0, 0, 0, 0.75);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 5px;
+    border-radius: 2px;
+}
+.labeled-card-x {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    background: rgba(220, 60, 60, 0.85);
+    color: #fff;
+    font-weight: 900;
+    font-size: 14px;
+    width: 18px; height: 18px;
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    transition: all 0.15s;
+    cursor: pointer;
+    pointer-events: none;
+}
+.labeled-card:hover .labeled-card-x {
+    background: #dc3c3c;
+    transform: scale(1.15);
 }

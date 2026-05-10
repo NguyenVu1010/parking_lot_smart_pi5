@@ -39,25 +39,28 @@ from database.retention import RetentionScheduler
 from modules.camera_manager import USBCamera, MockCamera
 from modules.gate_cluster import GateCluster, MultiGateController
 from modules.led_7_segment import HC595Display
+from modules.lcd_display import I2CLCD
 from modules.parking_detector import (
     BaseParkingDetector, EdgeParkingDetector, create_detector,
 )
 from modules.plate_recognition import create_recognizer
 from modules.plate_scanner import IRTriggerHandler, OnDemandPlateScanner
+from modules.plate_scanner.vision_trigger import VisionTriggerHandler
 from modules.web_ui import create_web_app
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
 class ParkingPipeline:
-    """Pipeline: Camera toan canh - phat hien cho trong, cap nhat LED."""
+    """Pipeline: Camera toan canh - phat hien cho trong, cap nhat LED + LCD."""
 
     def __init__(self, camera, detector, db, display, check_interval,
-                 stop_event):
+                 stop_event, lcd=None):
         self._camera = camera
         self._detector = detector
         self._db = db
         self._display = display
+        self._lcd = lcd
         self._interval = check_interval
         self._stop_event = stop_event
         self._logger = logging.getLogger("PLsm.Parking")
@@ -78,11 +81,22 @@ class ParkingPipeline:
             for spot in results:
                 self._db.update_spot(spot["id"], spot["is_occupied"])
 
+            total = len(results)
             free_count = BaseParkingDetector.count_free(results)
+            occupied = total - free_count
             if free_count != last_free:
-                self._logger.info("Cho trong: %d/%d", free_count, len(results))
+                self._logger.info("Cam overview: %d xe / %d cho trong (tong %d)",
+                                  occupied, free_count, total)
+                # LED 7-seg: hien SO XE dang do (occupied)
                 if self._display:
-                    self._display.show_number(free_count)
+                    self._display.show_number(occupied)
+                # LCD line 2: chi update khi count doi -> tranh I2C noise + giam tai
+                if self._lcd is not None:
+                    try:
+                        txt = f"Xe:{occupied:>2} Cho:{free_count:>2}"
+                        self._lcd.show_line(1, txt)
+                    except Exception as e:
+                        self._logger.debug("LCD update fail: %s", e)
                 last_free = free_count
 
             time.sleep(self._interval)
@@ -116,11 +130,14 @@ class ParkTerm:
         self._cameras: dict = {}        # {"gate_in", "gate_out", "overview"} -> BaseCamera
         self._gates: MultiGateController = None
         self._scanners: dict = {}       # {"gate_in", "gate_out"} -> OnDemandPlateScanner
-        self._ir_handlers: dict = {}    # {"gate_in", "gate_out"} -> IRTriggerHandler
+        self._ir_handlers: dict = {}
+        self._vision_triggers: dict = {}    # {"gate_in", "gate_out"} -> IRTriggerHandler
         self._display = None
         self._recognizer = None
         self._parking_detector = None   # EdgeParkingDetector - giu ref de update qua web
         self._parking_pipeline = None
+        self._lcd = None
+        self._lcd_text_path = os.path.join(BASE_DIR, "data", "lcd_text.txt")
         self._web_app = None
         self._retention = None
         self._plates_dir = None
@@ -288,9 +305,9 @@ class ParkTerm:
                 cluster = GateCluster(
                     name=gate_name,
                     servo_pin=int(gcfg["servo_pin"]),
-                    ir_pin=int(gcfg["ir_pin"]),
-                    red_led_pin=int(gcfg["red_led_pin"]),
-                    green_led_pin=int(gcfg["green_led_pin"]),
+                    ir_pin=int(gcfg["ir_pin"]) if gcfg.get("ir_pin") else None,
+                    red_led_pin=int(gcfg["red_led_pin"]) if gcfg.get("red_led_pin") else None,
+                    green_led_pin=int(gcfg["green_led_pin"]) if gcfg.get("green_led_pin") else None,
                     open_angle=int(gcfg.get("open_angle", 90)),
                     close_angle=int(gcfg.get("close_angle", 0)),
                     hold_time=int(gcfg.get("hold_time", 5)),
@@ -332,6 +349,27 @@ class ParkTerm:
                 cooldown=float(gcfg.get("cooldown", 3.0)),
             )
             self._ir_handlers[gate_name] = handler
+
+            # Vision trigger (cam-based, replace IR if disabled)
+            vt_cfg = cfg.get("vision_trigger", {}) or {}
+            cam_for_gate = self._cameras.get(gate_name)
+            if vt_cfg.get("enabled", False) and cam_for_gate is not None and self._recognizer is not None:
+                vt = VisionTriggerHandler(
+                    name=gate_name,
+                    camera=cam_for_gate,
+                    recognizer=self._recognizer,
+                    ir_handler=handler,
+                    sustain_s=float(vt_cfg.get("sustain_s", 0.5)),
+                    sample_fps=float(vt_cfg.get("sample_fps", 3.0)),
+                    cooldown_s=float(vt_cfg.get("cooldown_s", 3.0)),
+                    stop_event=self._stop_event,
+                )
+                self._vision_triggers[gate_name] = vt
+                try:
+                    vt.start()
+                    self._logger.info("VisionTrigger[%s] started", gate_name)
+                except Exception as e:
+                    self._logger.error("VisionTrigger[%s] start fail: %s", gate_name, e)
 
             # Goi handler khi IR sensor cua cum nay trigger.
             # GateCluster._on_ir_triggered() fan out tat ca callback -> handler()
@@ -402,6 +440,39 @@ class ParkTerm:
                 spots_config=self._parking_map["spots"],
                 threshold=det_cfg.get("spot_occupied_threshold", 50),
             )
+        # LCD I2C (optional): hien thi 2 dong text
+        lcd_cfg = cfg.get("lcd", {}) or {}
+        if lcd_cfg.get("enabled", False):
+            try:
+                addr = lcd_cfg.get("address", 0x27)
+                if isinstance(addr, str):
+                    addr = int(addr, 0)
+                self._lcd = I2CLCD(
+                    address=addr,
+                    bus=int(lcd_cfg.get("bus", 1)),
+                    cols=int(lcd_cfg.get("cols", 16)),
+                    rows=int(lcd_cfg.get("rows", 2)),
+                )
+                if self._lcd.is_available():
+                    self._lcd.clear()
+                    # Load saved line1 text or use default
+                    line1 = lcd_cfg.get("default_line1", "PLsm")
+                    try:
+                        if os.path.exists(self._lcd_text_path):
+                            line1 = open(self._lcd_text_path).read().strip() or line1
+                    except Exception:
+                        pass
+                    self._lcd.show_line(0, line1[:int(lcd_cfg.get("cols", 16))])
+                    self._logger.info("LCD: SAN SANG (addr=0x%02X)", addr)
+                else:
+                    self._logger.warning("LCD: khoi tao nhung not available")
+                    self._lcd = None
+            except Exception as e:
+                self._logger.error("LCD init fail: %s", e)
+                self._lcd = None
+        else:
+            self._logger.info("LCD: DISABLED trong config")
+
         cam_overview = self._cameras.get("overview")
         if cam_overview:
             self._parking_pipeline = ParkingPipeline(
@@ -411,7 +482,9 @@ class ParkTerm:
                 display=self._display,
                 check_interval=det_cfg["check_interval"],
                 stop_event=self._stop_event,
+                lcd=self._lcd,
             )
+
 
         # Retention scheduler (auto clear log + plate images cu)
         ret_cfg = cfg.get("retention", {})
@@ -439,6 +512,8 @@ class ParkTerm:
         web_cfg = cfg.get("web", {})
         if web_cfg.get("enabled", False):
             self._web_app = create_web_app(
+                lcd=self._lcd,
+                lcd_text_path=self._lcd_text_path,
                 db=self._db,
                 cameras=self._cameras,
                 gates=self._gates,
@@ -537,7 +612,14 @@ class ParkTerm:
             while not self._stop_event.is_set():
                 time.sleep(1)
         except KeyboardInterrupt:
-            self._stop_event.set()
+            pass
+        # Stop vision triggers
+        for vt in self._vision_triggers.values():
+            try:
+                vt.stop()
+            except Exception:
+                pass
+        self._stop_event.set()
 
         self._cleanup()
         for t in threads:

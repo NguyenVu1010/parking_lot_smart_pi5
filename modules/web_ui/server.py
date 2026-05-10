@@ -22,6 +22,9 @@ import threading
 import time
 
 import cv2
+from datetime import datetime
+from pathlib import Path
+from modules.parking_detector.base import extract_polygon_roi, extract_polygon_natural
 from flask import (Flask, Response, jsonify, render_template, request,
                    send_from_directory)
 
@@ -96,6 +99,7 @@ def _write_overrides(path, section, vals):
 
 
 def create_web_app(db, cameras=None, gates=None, config=None,
+                   lcd=None, lcd_text_path=None,
                    recognizer=None, scanners=None, ir_handlers=None,
                    retention=None, plates_dir=None,
                    parking_detector=None, parking_map_path=None,
@@ -741,21 +745,197 @@ def create_web_app(db, cameras=None, gates=None, config=None,
             "spots": results,
         })
 
+    # ----- API: Training data labeler (CNN parking classifier) -----
+
+    _TRAIN_ROOT = Path("data/training_real")
+
+    @app.route("/api/training/capture", methods=["POST"])
+    def api_training_capture():
+        if cameras is None or "overview" not in cameras:
+            return jsonify({"success": False, "error": "overview camera not configured"}), 503
+        if parking_detector is None:
+            return jsonify({"success": False, "error": "parking detector not configured"}), 503
+        cam = cameras["overview"]
+        frame = cam.read()
+        if frame is None:
+            return jsonify({"success": False, "error": "no frame from overview cam"}), 503
+        h, w = frame.shape[:2]
+        spots = parking_detector.spots_config
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
+        out_dir = _TRAIN_ROOT / "_unlabeled"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        saved = []
+        for spot in spots:
+            polygon = spot.get("polygon")
+            if not polygon:
+                polygon = [[spot["x1"], spot["y1"]], [spot["x2"], spot["y1"]],
+                           [spot["x2"], spot["y2"]], [spot["x1"], spot["y2"]]]
+            crop = extract_polygon_roi(frame, polygon, 64)
+            if crop is None:
+                continue
+            fn = f"{ts}_{int(spot['id']):02d}_{spot['label']}.jpg"
+            cv2.imwrite(str(out_dir / fn), crop, [cv2.IMWRITE_JPEG_QUALITY, 92])
+            saved.append({"filename": fn, "spot_id": spot["id"], "spot_label": spot["label"]})
+        logger.info("training/capture: saved %d crops", len(saved))
+        return jsonify({"success": True, "captured": saved, "count": len(saved)})
+
+    @app.route("/api/training/queue", methods=["GET"])
+    def api_training_queue():
+        unlabeled = _TRAIN_ROOT / "_unlabeled"
+        items = []
+        if unlabeled.exists():
+            for f in sorted(unlabeled.glob("*.jpg")):
+                parts = f.stem.rsplit("_", 1)
+                spot_label = parts[1] if len(parts) >= 2 else ""
+                items.append({"filename": f.name, "spot_label": spot_label})
+        empty_count = len(list((_TRAIN_ROOT / "empty").glob("*.jpg"))) if (_TRAIN_ROOT / "empty").exists() else 0
+        occ_count = len(list((_TRAIN_ROOT / "occupied").glob("*.jpg"))) if (_TRAIN_ROOT / "occupied").exists() else 0
+        return jsonify({"items": items, "empty_count": empty_count, "occupied_count": occ_count})
+
+    @app.route("/api/training/label", methods=["POST"])
+    def api_training_label():
+        data = request.get_json(silent=True) or {}
+        filename = str(data.get("filename", ""))
+        label = str(data.get("label", ""))
+        if not filename or "/" in filename or ".." in filename or label not in ("empty", "occupied", "skip"):
+            return jsonify({"success": False, "error": "invalid input"}), 400
+        src = _TRAIN_ROOT / "_unlabeled" / filename
+        if not src.exists():
+            return jsonify({"success": False, "error": "file not found"}), 404
+        if label == "skip":
+            src.unlink()
+            return jsonify({"success": True, "action": "skipped"})
+        dst_dir = _TRAIN_ROOT / label
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        src.rename(dst_dir / filename)
+        return jsonify({"success": True, "action": "moved", "label": label})
+
+    @app.route("/api/training/image/<path:filename>")
+    def api_training_image(filename):
+        if "/" in filename or ".." in filename:
+            return "Invalid", 400
+        for sub in ("_unlabeled", "empty", "occupied"):
+            f = _TRAIN_ROOT / sub / filename
+            if f.exists():
+                return send_from_directory(str(f.parent.resolve()), filename)
+        return "Not found", 404
+
+    @app.route("/api/training/list", methods=["GET"])
+    def api_training_list():
+        label = request.args.get("label", "")
+        if label not in ("empty", "occupied"):
+            return jsonify({"success": False, "error": "label must be empty or occupied"}), 400
+        d = _TRAIN_ROOT / label
+        files = []
+        if d.exists():
+            for f in sorted(d.glob("*.jpg"), reverse=True):
+                parts = f.stem.rsplit("_", 1)
+                spot_label = parts[1] if len(parts) >= 2 else ""
+                files.append({"filename": f.name, "spot_label": spot_label})
+        return jsonify({"label": label, "files": files, "count": len(files)})
+
+    @app.route("/api/training/delete", methods=["POST"])
+    def api_training_delete():
+        data = request.get_json(silent=True) or {}
+        filename = str(data.get("filename", ""))
+        label = str(data.get("label", ""))
+        if not filename or "/" in filename or ".." in filename or label not in ("empty", "occupied", "_unlabeled"):
+            return jsonify({"success": False, "error": "invalid input"}), 400
+        f = _TRAIN_ROOT / label / filename
+        if not f.exists():
+            return jsonify({"success": False, "error": "file not found"}), 404
+        f.unlink()
+        logger.info("training/delete: %s/%s", label, filename)
+        return jsonify({"success": True, "deleted": filename, "from": label})
+
+    @app.route("/api/training/clear", methods=["POST"])
+    def api_training_clear():
+        data = request.get_json(silent=True) or {}
+        target = str(data.get("target", ""))
+        if target not in ("_unlabeled", "empty", "occupied", "all"):
+            return jsonify({"success": False, "error": "target must be _unlabeled/empty/occupied/all"}), 400
+        targets = ["_unlabeled", "empty", "occupied"] if target == "all" else [target]
+        removed = 0
+        for sub in targets:
+            d = _TRAIN_ROOT / sub
+            if not d.exists():
+                continue
+            for f in d.glob("*.jpg"):
+                f.unlink()
+                removed += 1
+        logger.warning("training/clear: target=%s removed=%d", target, removed)
+        return jsonify({"success": True, "target": target, "removed": removed})
+
+    # ----- API: LCD text input -----
+
+    @app.route("/api/lcd/text", methods=["GET"])
+    def api_lcd_text_get():
+        text = ""
+        if lcd_text_path and os.path.exists(lcd_text_path):
+            try:
+                text = open(lcd_text_path).read().strip()
+            except Exception:
+                pass
+        avail = False
+        if lcd is not None:
+            try:
+                avail = bool(lcd.is_available())
+            except Exception as e:
+                logger.warning("lcd.is_available exception: %s", e)
+                avail = False
+        return jsonify({
+            "text": text,
+            "lcd_available": avail,
+            "lcd_obj": str(type(lcd).__name__) if lcd else "None",
+        })
+
+    @app.route("/api/lcd/text", methods=["POST"])
+    def api_lcd_text_set():
+        data = request.get_json(silent=True) or {}
+        text = str(data.get("text", "")).strip()
+        if len(text) > 16:
+            text = text[:16]
+        if lcd_text_path:
+            try:
+                with open(lcd_text_path, "w") as f:
+                    f.write(text)
+            except Exception as e:
+                return jsonify({"success": False, "error": f"persist fail: {e}"}), 500
+        if lcd is not None and lcd.is_available():
+            try:
+                lcd.show_line(0, text)
+            except Exception as e:
+                return jsonify({"success": False, "error": f"lcd write fail: {e}"}), 500
+        return jsonify({"success": True, "text": text})
+
     # ----- MJPEG Camera Streams (per-gate) -----
 
     def _mjpeg_gen(camera):
+        # Cap o ~30 FPS (~33ms/frame) - khong sleep cung duoc nhung tranh
+        # ngon CPU khi browser dong stream nhung connection chua close.
+        target_period = 1.0 / 30.0
+        last_frame_id = None
         while True:
             frame = camera.read()
             if frame is None:
-                time.sleep(0.1)
+                time.sleep(0.05)
                 continue
-            ret, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
+            # Skip duplicate (cam reader chua co frame moi)
+            fid = id(frame)
+            if fid == last_frame_id:
+                time.sleep(0.005)
+                continue
+            last_frame_id = fid
+            t0 = time.time()
+            ret, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 45])
             if not ret:
                 continue
             yield (b"--frame\r\n"
                    b"Content-Type: image/jpeg\r\n\r\n"
                    + jpeg.tobytes() + b"\r\n")
-            time.sleep(0.05)
+            elapsed = time.time() - t0
+            if elapsed < target_period:
+                time.sleep(target_period - elapsed)
 
     def _mjpeg_detect_gen(camera):
         from modules.plate_recognition import ContourPlateDetector
@@ -781,13 +961,13 @@ def create_web_app(db, cameras=None, gates=None, config=None,
                 cv2.putText(frame, "PLATE", (x, y - 10),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
 
-            ret, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
+            ret, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 45])
             if not ret:
                 continue
             yield (b"--frame\r\n"
                    b"Content-Type: image/jpeg\r\n\r\n"
                    + jpeg.tobytes() + b"\r\n")
-            time.sleep(0.05)
+            time.sleep(0.033)
 
     def _stream_for(name, detect=False):
         cam = cameras.get(name)
