@@ -1050,7 +1050,7 @@
         state.polling.timers.push(setInterval(fetchStatus, 2000));
         state.polling.timers.push(setInterval(fetchSpots, 2000));
         state.polling.timers.push(setInterval(fetchLog, 5000));
-        state.polling.timers.push(setInterval(fetchAutoScanResults, 1500));
+        state.polling.timers.push(setInterval(fetchAutoScanResults, 500));
         state.polling.active = true;
     }
 

@@ -1,8 +1,7 @@
-"""Vision-based gate trigger: open when SAME plate text detected continuously >= sustain_s.
+"""Vision-based gate trigger: open IMMEDIATELY khi detect bien.
 
-Optimizations:
-- Motion-skip: cv2.absdiff vs prev frame, skip OCR if scene static (saves ~80% idle CPU)
-- pause/resume: PowerWatchdog can pause when undervoltage detected
+Logic don gian: detect plate -> trigger ngay -> cooldown chong spam.
+KHONG sustain tracking, KHONG motion-skip (de responsive max).
 """
 from __future__ import annotations
 
@@ -25,7 +24,7 @@ def _is_valid_plate(text) -> bool:
 
 
 class VisionTriggerHandler:
-    """Continuous same-plate sustain detector that triggers gate."""
+    """Continuous plate detector - trigger on first valid detection."""
 
     def __init__(
         self,
@@ -33,22 +32,20 @@ class VisionTriggerHandler:
         camera,
         recognizer,
         ir_handler,
-        sustain_s: float = 1.0,
+        sustain_s: float = 0.5,   # kept for back-compat, NOT used
         sample_fps: float = 2.0,
         cooldown_s: float = 3.0,
-        motion_threshold: float = 3.0,
+        motion_threshold: float = 3.0,  # kept for back-compat, NOT used
         stop_event: Optional[threading.Event] = None,
     ) -> None:
         self.name = name
         self._camera = camera
         self._recognizer = recognizer
         self._ir_handler = ir_handler
-        self._sustain_s = float(sustain_s)
         self._sample_period = 1.0 / max(0.5, float(sample_fps))
         self._cooldown_s = float(cooldown_s)
-        self._motion_threshold = float(motion_threshold)
         self._stop = stop_event or threading.Event()
-        self._pause_event = threading.Event()  # set = paused
+        self._pause_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._logger = logging.getLogger(f"PLsm.VisionTrig[{name}]")
 
@@ -60,9 +57,8 @@ class VisionTriggerHandler:
         )
         self._thread.start()
         self._logger.info(
-            "VisionTrigger started: sustain=%.2fs sample=%.1fFPS cooldown=%.1fs motion_thr=%.1f",
-            self._sustain_s, 1.0 / self._sample_period, self._cooldown_s,
-            self._motion_threshold,
+            "VisionTrigger started (immediate mode): sample=%.1fFPS cooldown=%.1fs",
+            1.0 / self._sample_period, self._cooldown_s,
         )
 
     def stop(self) -> None:
@@ -74,22 +70,17 @@ class VisionTriggerHandler:
         self._logger.info("VisionTrigger stopped")
 
     def pause(self) -> None:
-        """Tam dung loop. Loop check pause_event, sleep dai khi paused."""
         self._pause_event.set()
 
     def resume(self) -> None:
         self._pause_event.clear()
 
     def _run(self) -> None:
-        last_plate: Optional[str] = None
-        first_seen_time = 0.0
         last_trigger = 0.0
-        prev_gray: Optional[np.ndarray] = None
 
         while not self._stop.is_set():
             cycle_start = time.time()
 
-            # Pause check - sleep dai
             if self._pause_event.is_set():
                 time.sleep(2.0)
                 continue
@@ -101,30 +92,10 @@ class VisionTriggerHandler:
 
             frame = self._camera.read()
             if frame is None:
-                last_plate = None
-                first_seen_time = 0.0
-                prev_gray = None
                 time.sleep(self._sample_period)
                 continue
 
-            # === Motion-skip optimization ===
-            # Convert to grayscale + downsample for fast diff
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            small = cv2.resize(gray, (160, 120), interpolation=cv2.INTER_AREA)
-            motion_score = 0.0
-            if prev_gray is not None:
-                diff = cv2.absdiff(small, prev_gray)
-                motion_score = float(diff.mean())
-            prev_gray = small
-
-            if motion_score < self._motion_threshold and last_plate is None:
-                # Scene static AND not tracking -> skip OCR (idle save)
-                time.sleep(self._sample_period * 2)
-                continue
-            # Note: khi dang track plate (last_plate is not None), VAN run OCR
-            # du scene tinh -> dam bao sustain check khong bi reset
-
-            # === Full OCR (only when motion detected) ===
+            # Always run OCR (no motion-skip - max responsive)
             plate_text: Optional[str] = None
             try:
                 result = self._recognizer.recognize(frame)
@@ -135,30 +106,18 @@ class VisionTriggerHandler:
                 plate_text = None
 
             if _is_valid_plate(plate_text):
-                if plate_text == last_plate:
-                    duration = cycle_start - first_seen_time
-                    if duration >= self._sustain_s:
-                        self._logger.info(
-                            "Plate '%s' sustained %.2fs -> trigger (bypass whitelist)",
-                            plate_text, duration,
-                        )
-                        try:
-                            self._ir_handler.trigger(
-                                source=f"vision_sustained_{duration:.1f}s",
-                                bypass_whitelist=True,
-                            )
-                        except Exception as e:
-                            self._logger.error("trigger failed: %s", e)
-                        last_trigger = time.time()
-                        last_plate = None
-                        first_seen_time = 0.0
-                else:
-                    self._logger.debug("Plate seen: %s", plate_text)
-                    last_plate = plate_text
-                    first_seen_time = cycle_start
-            else:
-                last_plate = None
-                first_seen_time = 0.0
+                self._logger.info(
+                    "Plate %s detected -> trigger NGAY (bypass whitelist)",
+                    plate_text,
+                )
+                try:
+                    self._ir_handler.trigger(
+                        source="vision_immediate",
+                        bypass_whitelist=True,
+                    )
+                except Exception as e:
+                    self._logger.error("trigger failed: %s", e)
+                last_trigger = time.time()
 
             elapsed = time.time() - cycle_start
             sleep_t = self._sample_period - elapsed
