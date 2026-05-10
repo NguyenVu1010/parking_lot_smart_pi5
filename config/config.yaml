@@ -16,17 +16,17 @@ cameras:
     enabled: true
     device_id: /dev/cam_gate_in    # udev symlink, fixed cong USB vat ly cua Pi5
     resolution: [640, 480]         # giam tu 1280x720 de tiet kiem dong (~400mA/cam)
-    fps: 30                # 30 FPS full speed (sau khi them PSU ngoai)
+    fps: 10                # 10 FPS giam tai cam (Pi5 sut ap) (sau khi them PSU ngoai)
   gate_out:
     enabled: true
     device_id: /dev/cam_gate_out
     resolution: [640, 480]         # giam tu 1280x720
-    fps: 30                # 30 FPS full speed (sau khi them PSU ngoai)
+    fps: 10                # 10 FPS giam tai cam (Pi5 sut ap) (sau khi them PSU ngoai)
   overview:
     enabled: true
     device_id: /dev/cam_overview   # udev symlink, fixed cong USB vat ly cua Pi5
     resolution: [640, 480]
-    fps: 30                # 30 FPS full speed (sau khi them PSU ngoai)
+    fps: 10                # 10 FPS giam tai cam (Pi5 sut ap) (sau khi them PSU ngoai)
 # 2 cum cong - moi cum tu quan ly servo + IR + 2 LED.
 # IR trigger -> handler scan plate -> check mode -> cluster.open() (auto-close hold_time).
 gates:
@@ -84,7 +84,7 @@ detection:
   cnn_model: "data/models/parking_classifier.pt"
   cnn_confidence: 0.5            # only for backend=cnn: P(occupied) > N -> OCCUPIED
   cnn_image_size: 64
-  check_interval: 2              # giay - chu ky ParkingPipeline check overview cam (full speed)
+  check_interval: 3              # 3 giay (giua 2 va 5)
 
 recognition:
   backend: "yolov5"        # "tesseract" | "onnx" | "yolov5" (default)
@@ -113,7 +113,7 @@ lcd:
 vision_trigger:
   enabled: true
   sustain_s: 1.0         # giay plate phai duoc thay lien tuc -> trigger
-  sample_fps: 3          # frame per second sample (3 FPS = ~333ms/frame, full speed)
+  sample_fps: 1          # 1 FPS giam OCR load
   cooldown_s: 3.0        # giay sau trigger khong detect lai
 
 web:

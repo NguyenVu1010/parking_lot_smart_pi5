@@ -202,6 +202,8 @@ class USBCamera(BaseCamera):
             fail_count = 0
             with self._lock:
                 self._frame = frame
+            # Rate limit: sleep to honor self._fps regardless of CAP_PROP_FPS support
+            time.sleep(max(0, 1.0 / max(1, self._fps) - 0.005))
 
     def read(self) -> np.ndarray | None:
         with self._lock:

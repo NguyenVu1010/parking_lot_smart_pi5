@@ -940,7 +940,7 @@ def create_web_app(db, cameras=None, gates=None, config=None,
     def _mjpeg_gen(camera):
         # Cap o ~30 FPS (~33ms/frame) - khong sleep cung duoc nhung tranh
         # ngon CPU khi browser dong stream nhung connection chua close.
-        target_period = 1.0 / 30.0
+        target_period = 1.0 / 15.0
         last_frame_id = None
         while True:
             frame = camera.read()
@@ -994,7 +994,7 @@ def create_web_app(db, cameras=None, gates=None, config=None,
             yield (b"--frame\r\n"
                    b"Content-Type: image/jpeg\r\n\r\n"
                    + jpeg.tobytes() + b"\r\n")
-            time.sleep(0.033)
+            time.sleep(0.066)
 
     def _stream_for(name, detect=False):
         cam = cameras.get(name)
