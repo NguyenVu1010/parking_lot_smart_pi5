@@ -21,6 +21,7 @@ import signal
 import sys
 import threading
 import time
+import cv2
 import warnings
 
 # Suppress gpiozero PinFactoryFallback noise khi chay tren may dev (khong phai Pi).
@@ -46,6 +47,7 @@ from modules.parking_detector import (
 from modules.plate_recognition import create_recognizer
 from modules.plate_scanner import IRTriggerHandler, OnDemandPlateScanner
 from modules.plate_scanner.vision_trigger import VisionTriggerHandler
+from modules.power_watchdog import PowerWatchdog
 from modules.web_ui import create_web_app
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -66,9 +68,15 @@ class ParkingPipeline:
         self._logger = logging.getLogger("PLsm.Parking")
 
     def run(self):
-        """Vong lap chinh: doc frame -> detect spots -> CSV -> LED."""
+        """Vong lap chinh: doc frame -> detect spots -> CSV -> LED.
+
+        Optimization: frame-diff skip - reuse last results if scene static.
+        """
         last_free = -1
-        self._logger.info("Parking pipeline bat dau")
+        prev_gray = None
+        last_results = None
+        motion_threshold = 3.0
+        self._logger.info("Parking pipeline bat dau (motion-skip enabled)")
 
         while not self._stop_event.is_set():
             frame = self._camera.read()
@@ -76,7 +84,24 @@ class ParkingPipeline:
                 time.sleep(0.5)
                 continue
 
-            results = self._detector.detect(frame)
+            # === Motion-skip: chi chay CNN khi scene thay doi ===
+            try:
+                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                small = cv2.resize(gray, (160, 120), interpolation=cv2.INTER_AREA)
+                motion_score = 0.0
+                if prev_gray is not None:
+                    diff = cv2.absdiff(small, prev_gray)
+                    motion_score = float(diff.mean())
+                prev_gray = small
+            except Exception:
+                motion_score = 999.0  # force run on error
+
+            if motion_score < motion_threshold and last_results is not None:
+                # Scene tinh -> reuse last_results, KHONG run CNN
+                results = last_results
+            else:
+                results = self._detector.detect(frame)
+                last_results = results
 
             for spot in results:
                 self._db.update_spot(spot["id"], spot["is_occupied"])
@@ -131,7 +156,8 @@ class ParkTerm:
         self._gates: MultiGateController = None
         self._scanners: dict = {}       # {"gate_in", "gate_out"} -> OnDemandPlateScanner
         self._ir_handlers: dict = {}
-        self._vision_triggers: dict = {}    # {"gate_in", "gate_out"} -> IRTriggerHandler
+        self._vision_triggers: dict = {}
+        self._power_watchdog = None    # {"gate_in", "gate_out"} -> IRTriggerHandler
         self._display = None
         self._recognizer = None
         self._parking_detector = None   # EdgeParkingDetector - giu ref de update qua web
@@ -248,6 +274,7 @@ class ParkTerm:
                     # device_id co the la int (vd 0) hoac str path
                     # (vd "/dev/cam_gate_in" tu udev rule). USBCamera handle ca 2.
                     self._cameras[name] = USBCamera(sub["device_id"], res, fps=int(sub.get("fps", 30)))
+                time.sleep(0.3)  # stagger init -> giam inrush spike
                 self._logger.info(
                     "Camera %s: SAN SANG (device=%s, res=%dx%d)",
                     name, sub.get("device_id", "mock"), res[0], res[1])
@@ -272,6 +299,7 @@ class ParkTerm:
         if backend == "yolov5" and "ocr_conf" in rec_cfg:
             rec_kwargs["ocr_conf"] = float(rec_cfg["ocr_conf"])
 
+        time.sleep(0.5)  # stagger before heavy YOLOv5 load
         self._recognizer = create_recognizer(backend=backend, **rec_kwargs)
 
         # Sanity check: log loud warning neu recognizer khong load duoc
@@ -366,6 +394,7 @@ class ParkTerm:
                 )
                 self._vision_triggers[gate_name] = vt
                 try:
+                    time.sleep(0.5)  # stagger between vision triggers
                     vt.start()
                     self._logger.info("VisionTrigger[%s] started", gate_name)
                 except Exception as e:
@@ -531,6 +560,17 @@ class ParkTerm:
             self._web_port = web_cfg.get("port", 5000)
         else:
             self._logger.warning("Web dashboard: DISABLED trong config")
+
+        # Power watchdog: tu pause vision_triggers khi Pi sut ap
+        try:
+            self._power_watchdog = PowerWatchdog(
+                vision_triggers=self._vision_triggers,
+                stop_event=self._stop_event,
+            )
+            self._power_watchdog.start()
+            self._logger.info("PowerWatchdog: SAN SANG")
+        except Exception as e:
+            self._logger.error("PowerWatchdog init fail: %s", e)
 
         self._logger.info(
             "Tat ca module san sang. Mode: %s, gates: %s, cameras: %s",

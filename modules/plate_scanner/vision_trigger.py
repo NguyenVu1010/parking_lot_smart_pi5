@@ -1,8 +1,8 @@
 """Vision-based gate trigger: open when SAME plate text detected continuously >= sustain_s.
 
-Replace IR sensor for gate trigger. Reads gate camera, runs FULL YOLOv5 detect+OCR
-at sample rate. Tracks plate text across frames. When SAME plate text persists for
->= sustain_s consecutive samples, calls IRTriggerHandler.trigger(bypass_whitelist=True).
+Optimizations:
+- Motion-skip: cv2.absdiff vs prev frame, skip OCR if scene static (saves ~80% idle CPU)
+- pause/resume: PowerWatchdog can pause when undervoltage detected
 """
 from __future__ import annotations
 
@@ -10,6 +10,9 @@ import logging
 import threading
 import time
 from typing import Optional
+
+import cv2
+import numpy as np
 
 logger_top = logging.getLogger(__name__)
 
@@ -33,6 +36,7 @@ class VisionTriggerHandler:
         sustain_s: float = 1.0,
         sample_fps: float = 2.0,
         cooldown_s: float = 3.0,
+        motion_threshold: float = 3.0,
         stop_event: Optional[threading.Event] = None,
     ) -> None:
         self.name = name
@@ -42,7 +46,9 @@ class VisionTriggerHandler:
         self._sustain_s = float(sustain_s)
         self._sample_period = 1.0 / max(0.5, float(sample_fps))
         self._cooldown_s = float(cooldown_s)
+        self._motion_threshold = float(motion_threshold)
         self._stop = stop_event or threading.Event()
+        self._pause_event = threading.Event()  # set = paused
         self._thread: Optional[threading.Thread] = None
         self._logger = logging.getLogger(f"PLsm.VisionTrig[{name}]")
 
@@ -54,8 +60,9 @@ class VisionTriggerHandler:
         )
         self._thread.start()
         self._logger.info(
-            "VisionTrigger started (same-plate-sustain): sustain=%.2fs sample=%.1fFPS cooldown=%.1fs",
+            "VisionTrigger started: sustain=%.2fs sample=%.1fFPS cooldown=%.1fs motion_thr=%.1f",
             self._sustain_s, 1.0 / self._sample_period, self._cooldown_s,
+            self._motion_threshold,
         )
 
     def stop(self) -> None:
@@ -66,15 +73,28 @@ class VisionTriggerHandler:
         self._thread = None
         self._logger.info("VisionTrigger stopped")
 
+    def pause(self) -> None:
+        """Tam dung loop. Loop check pause_event, sleep dai khi paused."""
+        self._pause_event.set()
+
+    def resume(self) -> None:
+        self._pause_event.clear()
+
     def _run(self) -> None:
         last_plate: Optional[str] = None
         first_seen_time = 0.0
         last_trigger = 0.0
+        prev_gray: Optional[np.ndarray] = None
 
         while not self._stop.is_set():
             cycle_start = time.time()
 
-            # Cooldown sau lan trigger
+            # Pause check - sleep dai
+            if self._pause_event.is_set():
+                time.sleep(2.0)
+                continue
+
+            # Cooldown
             if cycle_start - last_trigger < self._cooldown_s:
                 time.sleep(self._sample_period)
                 continue
@@ -83,10 +103,28 @@ class VisionTriggerHandler:
             if frame is None:
                 last_plate = None
                 first_seen_time = 0.0
+                prev_gray = None
                 time.sleep(self._sample_period)
                 continue
 
-            # Full OCR per frame (~200ms tren Pi5)
+            # === Motion-skip optimization ===
+            # Convert to grayscale + downsample for fast diff
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            small = cv2.resize(gray, (160, 120), interpolation=cv2.INTER_AREA)
+            motion_score = 0.0
+            if prev_gray is not None:
+                diff = cv2.absdiff(small, prev_gray)
+                motion_score = float(diff.mean())
+            prev_gray = small
+
+            if motion_score < self._motion_threshold:
+                # Scene static -> skip expensive OCR, sleep longer
+                last_plate = None
+                first_seen_time = 0.0
+                time.sleep(self._sample_period * 2)
+                continue
+
+            # === Full OCR (only when motion detected) ===
             plate_text: Optional[str] = None
             try:
                 result = self._recognizer.recognize(frame)
@@ -98,7 +136,6 @@ class VisionTriggerHandler:
 
             if _is_valid_plate(plate_text):
                 if plate_text == last_plate:
-                    # Same plate continuing - check if sustained
                     duration = cycle_start - first_seen_time
                     if duration >= self._sustain_s:
                         self._logger.info(
@@ -116,12 +153,10 @@ class VisionTriggerHandler:
                         last_plate = None
                         first_seen_time = 0.0
                 else:
-                    # New / different plate - reset tracking
                     self._logger.debug("Plate seen: %s", plate_text)
                     last_plate = plate_text
                     first_seen_time = cycle_start
             else:
-                # No valid plate this frame - reset
                 last_plate = None
                 first_seen_time = 0.0
 
